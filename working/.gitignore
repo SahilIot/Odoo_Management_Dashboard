@@ -6,3 +6,5 @@ __pycache__/
 cache_data/
 *.log
 *.sqlite3
+.backups/
+.releases/

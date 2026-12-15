@@ -1,1 +1,0 @@
-Originals before Phase 4 (authentication). Restore by copying back to working/ at the same relative paths.

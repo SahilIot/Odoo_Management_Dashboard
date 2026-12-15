@@ -1,2 +1,0 @@
-Originals of the three files modified by the PostgreSQL + test-Odoo-API task (taken before changes).
-Restore by copying them back to working/ at the same relative paths.

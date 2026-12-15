@@ -1,2 +1,0 @@
-Original tests/test_project_skeleton.py (sha256 0091a2bf...) before the scan-test exception for app/sync/rpc_transport.py.
-Restore by copying it back to working/tests/.

@@ -1,7 +1,0 @@
-Backup before Step 1 edit of an existing test. 2026-12-14 13:03 IST (07:33 UTC).
-File: working/tests/test_project_skeleton.py  3496 bytes  mtime 1797231717905  SHA-256 6d915ab3329a86b495aeda78723cdd43912ff76f96b077d7698f12e4868a1a2e
-Change authorized by the owner: test_no_real_env_file_is_created no longer asserts anything about the project
-folder's own .env (the owner keeps a private working/.env). It now checks, in an isolated empty temp directory,
-that loading settings and building the app creates no file, and scans app/ and scripts/ for code that writes to a .env.
-The owner's working/.env was not read, copied, moved, modified or deleted.
-Restore: copy this file back over working/tests/test_project_skeleton.py.
