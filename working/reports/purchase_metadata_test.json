@@ -1,0 +1,1619 @@
+{
+  "attribute_coverage": {
+    "readonly": {
+      "applicable_fields": 112,
+      "returned_for": 112,
+      "status": "returned for every field it applies to",
+      "unavailable_for": 0
+    },
+    "relation": {
+      "applicable_fields": 34,
+      "returned_for": 34,
+      "status": "returned for every field it applies to",
+      "unavailable_for": 0
+    },
+    "required": {
+      "applicable_fields": 112,
+      "returned_for": 112,
+      "status": "returned for every field it applies to",
+      "unavailable_for": 0
+    },
+    "searchable": {
+      "applicable_fields": 112,
+      "returned_for": 112,
+      "status": "returned for every field it applies to",
+      "unavailable_for": 0
+    },
+    "selection": {
+      "applicable_fields": 15,
+      "returned_for": 15,
+      "status": "returned for every field it applies to",
+      "unavailable_for": 0
+    },
+    "sortable": {
+      "applicable_fields": 112,
+      "returned_for": 112,
+      "status": "returned for every field it applies to",
+      "unavailable_for": 0
+    },
+    "store": {
+      "applicable_fields": 112,
+      "returned_for": 112,
+      "status": "returned for every field it applies to",
+      "unavailable_for": 0
+    },
+    "string": {
+      "applicable_fields": 112,
+      "returned_for": 112,
+      "status": "returned for every field it applies to",
+      "unavailable_for": 0
+    },
+    "type": {
+      "applicable_fields": 112,
+      "returned_for": 112,
+      "status": "returned for every field it applies to",
+      "unavailable_for": 0
+    }
+  },
+  "attributes_fully_returned": [
+    "string",
+    "type",
+    "readonly",
+    "required",
+    "relation",
+    "selection",
+    "store",
+    "searchable",
+    "sortable"
+  ],
+  "attributes_unavailable": [],
+  "candidates": {
+    "activity_date_deadline": {
+      "expected_type": "date",
+      "notes": [],
+      "observed": {
+        "readonly": true,
+        "required": false,
+        "searchable": true,
+        "sortable": false,
+        "store": false,
+        "string": "Next Activity Deadline",
+        "type": "date"
+      },
+      "present": true
+    },
+    "activity_state": {
+      "expected_type": "selection",
+      "notes": [],
+      "observed": {
+        "readonly": true,
+        "required": false,
+        "searchable": true,
+        "selection": [
+          [
+            "overdue",
+            "Overdue"
+          ],
+          [
+            "today",
+            "Today"
+          ],
+          [
+            "planned",
+            "Planned"
+          ]
+        ],
+        "sortable": false,
+        "store": false,
+        "string": "Activity State",
+        "type": "selection"
+      },
+      "present": true
+    },
+    "amount_total": {
+      "expected_type": "monetary",
+      "notes": [],
+      "observed": {
+        "readonly": true,
+        "required": false,
+        "searchable": true,
+        "sortable": true,
+        "store": true,
+        "string": "Total",
+        "type": "monetary"
+      },
+      "present": true
+    },
+    "currency_id": {
+      "expected_type": "many2one",
+      "notes": [],
+      "observed": {
+        "readonly": false,
+        "relation": "res.currency",
+        "required": true,
+        "searchable": true,
+        "sortable": true,
+        "store": true,
+        "string": "Currency",
+        "type": "many2one"
+      },
+      "present": true
+    },
+    "date_order": {
+      "expected_type": "datetime",
+      "notes": [],
+      "observed": {
+        "readonly": false,
+        "required": true,
+        "searchable": true,
+        "sortable": true,
+        "store": true,
+        "string": "Order Deadline",
+        "type": "datetime"
+      },
+      "present": true
+    },
+    "date_planned": {
+      "expected_type": "datetime",
+      "notes": [],
+      "observed": {
+        "readonly": false,
+        "required": false,
+        "searchable": true,
+        "sortable": true,
+        "store": true,
+        "string": "Expected Arrival",
+        "type": "datetime"
+      },
+      "present": true
+    },
+    "name": {
+      "expected_type": "char",
+      "notes": [],
+      "observed": {
+        "readonly": false,
+        "required": true,
+        "searchable": true,
+        "sortable": true,
+        "store": true,
+        "string": "Order Reference",
+        "type": "char"
+      },
+      "present": true
+    },
+    "partner_id": {
+      "expected_type": "many2one",
+      "notes": [],
+      "observed": {
+        "readonly": false,
+        "relation": "res.partner",
+        "required": true,
+        "searchable": true,
+        "sortable": true,
+        "store": true,
+        "string": "Vendor",
+        "type": "many2one"
+      },
+      "present": true
+    },
+    "state": {
+      "expected_type": "selection",
+      "notes": [],
+      "observed": {
+        "readonly": true,
+        "required": false,
+        "searchable": true,
+        "selection": [
+          [
+            "draft",
+            "RFQ"
+          ],
+          [
+            "sent",
+            "RFQ Sent"
+          ],
+          [
+            "to approve",
+            "To Approve"
+          ],
+          [
+            "purchase",
+            "Purchase Order"
+          ],
+          [
+            "done",
+            "Locked"
+          ],
+          [
+            "cancel",
+            "Cancelled"
+          ]
+        ],
+        "sortable": true,
+        "store": true,
+        "string": "Status",
+        "type": "selection"
+      },
+      "present": true
+    },
+    "user_id": {
+      "expected_type": "many2one",
+      "notes": [],
+      "observed": {
+        "readonly": false,
+        "relation": "res.users",
+        "required": false,
+        "searchable": true,
+        "sortable": true,
+        "store": true,
+        "string": "Buyer",
+        "type": "many2one"
+      },
+      "present": true
+    },
+    "write_date": {
+      "expected_type": "datetime",
+      "notes": [],
+      "observed": {
+        "readonly": true,
+        "required": false,
+        "searchable": true,
+        "sortable": true,
+        "store": true,
+        "string": "Last Updated on",
+        "type": "datetime"
+      },
+      "present": true
+    }
+  },
+  "field_count": 112,
+  "fields": {
+    "access_token": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Security Token",
+      "type": "char"
+    },
+    "access_url": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Portal Access URL",
+      "type": "char"
+    },
+    "access_warning": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Access warning",
+      "type": "text"
+    },
+    "activity_calendar_event_id": {
+      "readonly": true,
+      "relation": "calendar.event",
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Next Activity Calendar Event",
+      "type": "many2one"
+    },
+    "activity_date_deadline": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Next Activity Deadline",
+      "type": "date"
+    },
+    "activity_exception_decoration": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "warning",
+          "Alert"
+        ],
+        [
+          "danger",
+          "Error"
+        ]
+      ],
+      "sortable": false,
+      "store": false,
+      "string": "Activity Exception Decoration",
+      "type": "selection"
+    },
+    "activity_exception_icon": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Icon",
+      "type": "char"
+    },
+    "activity_ids": {
+      "readonly": false,
+      "relation": "mail.activity",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": true,
+      "string": "Activities",
+      "type": "one2many"
+    },
+    "activity_state": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "overdue",
+          "Overdue"
+        ],
+        [
+          "today",
+          "Today"
+        ],
+        [
+          "planned",
+          "Planned"
+        ]
+      ],
+      "sortable": false,
+      "store": false,
+      "string": "Activity State",
+      "type": "selection"
+    },
+    "activity_summary": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Next Activity Summary",
+      "type": "char"
+    },
+    "activity_type_icon": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Activity Type Icon",
+      "type": "char"
+    },
+    "activity_type_id": {
+      "readonly": false,
+      "relation": "mail.activity.type",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Next Activity Type",
+      "type": "many2one"
+    },
+    "activity_user_id": {
+      "readonly": true,
+      "relation": "res.users",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Responsible User",
+      "type": "many2one"
+    },
+    "alternative_po_ids": {
+      "readonly": false,
+      "relation": "purchase.order",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Alternative POs",
+      "type": "one2many"
+    },
+    "amount_tax": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Taxes",
+      "type": "monetary"
+    },
+    "amount_total": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Total",
+      "type": "monetary"
+    },
+    "amount_untaxed": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Untaxed Amount",
+      "type": "monetary"
+    },
+    "approval_management_step": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "Management",
+          "Management"
+        ],
+        [
+          "Any",
+          "Any"
+        ]
+      ],
+      "sortable": true,
+      "store": true,
+      "string": "Management Step",
+      "type": "selection"
+    },
+    "approval_one_step": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "Management",
+          "Management"
+        ],
+        [
+          "Any",
+          "Any"
+        ]
+      ],
+      "sortable": true,
+      "store": true,
+      "string": "One Step",
+      "type": "selection"
+    },
+    "approval_technical_step": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "Technical",
+          "Technical"
+        ],
+        [
+          "Any",
+          "Any"
+        ]
+      ],
+      "sortable": true,
+      "store": true,
+      "string": "Technical Step",
+      "type": "selection"
+    },
+    "approval_type": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "One Step Approval",
+          "One Step Approval"
+        ],
+        [
+          "Two Step Approval",
+          "Two Step Approval"
+        ]
+      ],
+      "sortable": true,
+      "store": true,
+      "string": "Approval Type",
+      "type": "selection"
+    },
+    "auto_generated": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Auto Generated Purchase Order",
+      "type": "boolean"
+    },
+    "auto_sale_order_id": {
+      "readonly": true,
+      "relation": "sale.order",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Source Sales Order",
+      "type": "many2one"
+    },
+    "company_id": {
+      "readonly": false,
+      "relation": "res.company",
+      "required": true,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Company",
+      "type": "many2one"
+    },
+    "country_code": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Country code",
+      "type": "char"
+    },
+    "create_date": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Created on",
+      "type": "datetime"
+    },
+    "create_uid": {
+      "readonly": true,
+      "relation": "res.users",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Created by",
+      "type": "many2one"
+    },
+    "currency_id": {
+      "readonly": false,
+      "relation": "res.currency",
+      "required": true,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Currency",
+      "type": "many2one"
+    },
+    "currency_rate": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Currency Rate",
+      "type": "float"
+    },
+    "date_approve": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Confirmation Date",
+      "type": "datetime"
+    },
+    "date_calendar_start": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Date Calendar Start",
+      "type": "datetime"
+    },
+    "date_order": {
+      "readonly": false,
+      "required": true,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Order Deadline",
+      "type": "datetime"
+    },
+    "date_planned": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Expected Arrival",
+      "type": "datetime"
+    },
+    "date_planned_mps": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Scheduled Date",
+      "type": "datetime"
+    },
+    "default_location_dest_id_is_subcontracting_loc": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Is a Subcontracting Location?",
+      "type": "boolean"
+    },
+    "default_location_dest_id_usage": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "supplier",
+          "Vendor Location"
+        ],
+        [
+          "view",
+          "View"
+        ],
+        [
+          "internal",
+          "Internal Location"
+        ],
+        [
+          "customer",
+          "Customer Location"
+        ],
+        [
+          "inventory",
+          "Inventory Loss"
+        ],
+        [
+          "production",
+          "Production"
+        ],
+        [
+          "transit",
+          "Transit Location"
+        ]
+      ],
+      "sortable": false,
+      "store": false,
+      "string": "Destination Location Type",
+      "type": "selection"
+    },
+    "dest_address_id": {
+      "readonly": false,
+      "relation": "res.partner",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Dropship Address",
+      "type": "many2one"
+    },
+    "display_name": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Display Name",
+      "type": "char"
+    },
+    "dropship_picking_count": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Dropship Count",
+      "type": "integer"
+    },
+    "effective_date": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Arrival",
+      "type": "datetime"
+    },
+    "fiscal_position_id": {
+      "readonly": false,
+      "relation": "account.fiscal.position",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Fiscal Position",
+      "type": "many2one"
+    },
+    "grid": {
+      "readonly": false,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Grid",
+      "type": "char"
+    },
+    "grid_product_tmpl_id": {
+      "readonly": false,
+      "relation": "product.template",
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Grid Product Tmpl",
+      "type": "many2one"
+    },
+    "grid_update": {
+      "readonly": false,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Grid Update",
+      "type": "boolean"
+    },
+    "group_id": {
+      "readonly": false,
+      "relation": "procurement.group",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Procurement Group",
+      "type": "many2one"
+    },
+    "has_alternatives": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Has Alternatives",
+      "type": "boolean"
+    },
+    "has_message": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Has Message",
+      "type": "boolean"
+    },
+    "id": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "ID",
+      "type": "integer"
+    },
+    "incoming_picking_count": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Incoming Shipment count",
+      "type": "integer"
+    },
+    "incoterm_id": {
+      "readonly": false,
+      "relation": "account.incoterms",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Incoterm",
+      "type": "many2one"
+    },
+    "incoterm_location": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Incoterm Location",
+      "type": "char"
+    },
+    "invoice_count": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Bill Count",
+      "type": "integer"
+    },
+    "invoice_ids": {
+      "readonly": true,
+      "relation": "account.move",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": true,
+      "string": "Bills",
+      "type": "many2many"
+    },
+    "invoice_status": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "no",
+          "Nothing to Bill"
+        ],
+        [
+          "to invoice",
+          "Waiting Bills"
+        ],
+        [
+          "invoiced",
+          "Fully Billed"
+        ]
+      ],
+      "sortable": true,
+      "store": true,
+      "string": "Billing Status",
+      "type": "selection"
+    },
+    "is_approval_request": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Is Approval Request",
+      "type": "boolean"
+    },
+    "is_approval_required": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Is Approval Required",
+      "type": "boolean"
+    },
+    "is_quantity_copy": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "copy",
+          "Use quantities of agreement"
+        ],
+        [
+          "none",
+          "Set quantities manually"
+        ]
+      ],
+      "sortable": false,
+      "store": false,
+      "string": "Quantities",
+      "type": "selection"
+    },
+    "is_shipped": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Is Shipped",
+      "type": "boolean"
+    },
+    "l10n_in_gst_treatment": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "regular",
+          "Registered Business - Regular"
+        ],
+        [
+          "composition",
+          "Registered Business - Composition"
+        ],
+        [
+          "unregistered",
+          "Unregistered Business"
+        ],
+        [
+          "consumer",
+          "Consumer"
+        ],
+        [
+          "overseas",
+          "Overseas"
+        ],
+        [
+          "special_economic_zone",
+          "Special Economic Zone"
+        ],
+        [
+          "deemed_export",
+          "Deemed Export"
+        ],
+        [
+          "uin_holders",
+          "UIN Holders"
+        ]
+      ],
+      "sortable": true,
+      "store": true,
+      "string": "GST Treatment",
+      "type": "selection"
+    },
+    "mail_reception_confirmed": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Reception Confirmed",
+      "type": "boolean"
+    },
+    "mail_reminder_confirmed": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Reminder Confirmed",
+      "type": "boolean"
+    },
+    "management_one_step_approval_user_id": {
+      "readonly": false,
+      "relation": "res.users",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Management",
+      "type": "many2one"
+    },
+    "management_two_step_approval_user_id": {
+      "readonly": false,
+      "relation": "res.users",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Management",
+      "type": "many2one"
+    },
+    "managment_approval": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Managment",
+      "type": "boolean"
+    },
+    "message_attachment_count": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Attachment Count",
+      "type": "integer"
+    },
+    "message_follower_ids": {
+      "readonly": false,
+      "relation": "mail.followers",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": true,
+      "string": "Followers",
+      "type": "one2many"
+    },
+    "message_has_error": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Message Delivery error",
+      "type": "boolean"
+    },
+    "message_has_error_counter": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Number of errors",
+      "type": "integer"
+    },
+    "message_has_sms_error": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "SMS Delivery error",
+      "type": "boolean"
+    },
+    "message_ids": {
+      "readonly": false,
+      "relation": "mail.message",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": true,
+      "string": "Messages",
+      "type": "one2many"
+    },
+    "message_is_follower": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Is Follower",
+      "type": "boolean"
+    },
+    "message_needaction": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Action Needed",
+      "type": "boolean"
+    },
+    "message_needaction_counter": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Number of Actions",
+      "type": "integer"
+    },
+    "message_partner_ids": {
+      "readonly": false,
+      "relation": "res.partner",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Followers (Partners)",
+      "type": "many2many"
+    },
+    "mrp_production_count": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Count of MO Source",
+      "type": "integer"
+    },
+    "my_activity_date_deadline": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "My Activity Deadline",
+      "type": "date"
+    },
+    "name": {
+      "readonly": false,
+      "required": true,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Order Reference",
+      "type": "char"
+    },
+    "notes": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Terms and Conditions",
+      "type": "html"
+    },
+    "on_time_rate": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "On-Time Delivery Rate",
+      "type": "float"
+    },
+    "on_time_rate_perc": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "OTD",
+      "type": "float"
+    },
+    "order_line": {
+      "readonly": false,
+      "relation": "purchase.order.line",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": true,
+      "string": "Order Lines",
+      "type": "one2many"
+    },
+    "origin": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Source Document",
+      "type": "char"
+    },
+    "partner_id": {
+      "readonly": false,
+      "relation": "res.partner",
+      "required": true,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Vendor",
+      "type": "many2one"
+    },
+    "partner_ref": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Vendor Reference",
+      "type": "char"
+    },
+    "payment_term_id": {
+      "readonly": false,
+      "relation": "account.payment.term",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Payment Terms",
+      "type": "many2one"
+    },
+    "picking_ids": {
+      "readonly": true,
+      "relation": "stock.picking",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": true,
+      "string": "Receptions",
+      "type": "many2many"
+    },
+    "picking_type_id": {
+      "readonly": false,
+      "relation": "stock.picking.type",
+      "required": true,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Deliver To",
+      "type": "many2one"
+    },
+    "po_double_validation": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "one_step",
+          "Confirm purchase orders in one step"
+        ],
+        [
+          "two_step",
+          "Get 2 levels of approvals to confirm a purchase order"
+        ]
+      ],
+      "sortable": false,
+      "store": false,
+      "string": "Levels of Approvals",
+      "type": "selection"
+    },
+    "po_double_validation_amount": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Double validation amount",
+      "type": "monetary"
+    },
+    "pr_description": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "PR Description",
+      "type": "html"
+    },
+    "priority": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "0",
+          "Normal"
+        ],
+        [
+          "1",
+          "Urgent"
+        ]
+      ],
+      "sortable": true,
+      "store": true,
+      "string": "Priority",
+      "type": "selection"
+    },
+    "product_id": {
+      "readonly": true,
+      "relation": "product.product",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": false,
+      "string": "Product",
+      "type": "many2one"
+    },
+    "purchase_group_id": {
+      "readonly": false,
+      "relation": "purchase.order.group",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Purchase Group",
+      "type": "many2one"
+    },
+    "rating_ids": {
+      "readonly": false,
+      "relation": "rating.rating",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": true,
+      "string": "Ratings",
+      "type": "one2many"
+    },
+    "receipt_reminder_email": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Receipt Reminder Email",
+      "type": "boolean"
+    },
+    "receipt_status": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "pending",
+          "Not Received"
+        ],
+        [
+          "partial",
+          "Partially Received"
+        ],
+        [
+          "full",
+          "Fully Received"
+        ]
+      ],
+      "sortable": true,
+      "store": true,
+      "string": "Receipt Status",
+      "type": "selection"
+    },
+    "reminder_date_before_receipt": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Days Before Receipt",
+      "type": "integer"
+    },
+    "report_grids": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Print Variant Grids",
+      "type": "boolean"
+    },
+    "requisition_id": {
+      "readonly": false,
+      "relation": "purchase.requisition",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Blanket Order",
+      "type": "many2one"
+    },
+    "sale_order_count": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Number of Source Sale",
+      "type": "integer"
+    },
+    "send_email_check": {
+      "readonly": false,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Send E-mail automatically",
+      "type": "boolean"
+    },
+    "state": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "draft",
+          "RFQ"
+        ],
+        [
+          "sent",
+          "RFQ Sent"
+        ],
+        [
+          "to approve",
+          "To Approve"
+        ],
+        [
+          "purchase",
+          "Purchase Order"
+        ],
+        [
+          "done",
+          "Locked"
+        ],
+        [
+          "cancel",
+          "Cancelled"
+        ]
+      ],
+      "sortable": true,
+      "store": true,
+      "string": "Status",
+      "type": "selection"
+    },
+    "subcontracting_resupply_picking_count": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Count of Subcontracting Resupply",
+      "type": "integer"
+    },
+    "tax_calculation_rounding_method": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "selection": [
+        [
+          "round_per_line",
+          "Round per Line"
+        ],
+        [
+          "round_globally",
+          "Round Globally"
+        ]
+      ],
+      "sortable": false,
+      "store": false,
+      "string": "Tax calculation rounding method",
+      "type": "selection"
+    },
+    "tax_country_id": {
+      "readonly": true,
+      "relation": "res.country",
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Tax Country",
+      "type": "many2one"
+    },
+    "tax_totals": {
+      "readonly": true,
+      "required": false,
+      "searchable": false,
+      "sortable": false,
+      "store": false,
+      "string": "Tax Totals",
+      "type": "binary"
+    },
+    "technical_approval": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Technical",
+      "type": "boolean"
+    },
+    "technical_step_approval_user_id": {
+      "readonly": false,
+      "relation": "res.users",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Technical",
+      "type": "many2one"
+    },
+    "user_id": {
+      "readonly": false,
+      "relation": "res.users",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Buyer",
+      "type": "many2one"
+    },
+    "website_message_ids": {
+      "readonly": false,
+      "relation": "mail.message",
+      "required": false,
+      "searchable": true,
+      "sortable": false,
+      "store": true,
+      "string": "Website Messages",
+      "type": "one2many"
+    },
+    "write_date": {
+      "readonly": true,
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Last Updated on",
+      "type": "datetime"
+    },
+    "write_uid": {
+      "readonly": true,
+      "relation": "res.users",
+      "required": false,
+      "searchable": true,
+      "sortable": true,
+      "store": true,
+      "string": "Last Updated by",
+      "type": "many2one"
+    }
+  },
+  "fields_with_forbidden_relation": [
+    "activity_ids",
+    "message_follower_ids",
+    "message_ids",
+    "website_message_ids"
+  ],
+  "fields_with_forbidden_type": [
+    "notes",
+    "pr_description",
+    "tax_totals"
+  ],
+  "model": "purchase.order",
+  "not_verified": [
+    "Whether the account can read purchase.order records (no access check is made).",
+    "Record rules: which orders the account can see.",
+    "Any create, write or delete permission (deliberately not checked).",
+    "Any record content, record count, or the date and time format of values (no records are read).",
+    "Whether the user id belongs to the login (the transport authenticates with the login itself).",
+    "Fields added or changed after this run, or differences between the test and production databases.",
+    "Any field not listed in this report: absence from the report means absence from this server's answer.",
+    "Approval: nothing in this report approves a field. The owner approves fields separately."
+  ],
+  "preflight": "passed: keyless common.version() answered over plain HTTP (not encrypted)",
+  "report_label": "TEST ENVIRONMENT METADATA REPORT (plain HTTP, NOT encrypted) - configured server; database contents not independently verified. Nothing here approves a field.",
+  "request": {
+    "method": "fields_get",
+    "records_read": 0,
+    "requested_attributes": [
+      "string",
+      "type",
+      "readonly",
+      "required",
+      "relation",
+      "selection",
+      "store",
+      "searchable",
+      "sortable"
+    ],
+    "requests_sent": 2
+  },
+  "server_host": "192.168.1.4:8080",
+  "server_version": {
+    "protocol_version": 1,
+    "server_serie": "17.0",
+    "server_version": "17.0+e",
+    "server_version_info": [
+      17,
+      0,
+      0,
+      "final",
+      0,
+      "e"
+    ]
+  },
+  "state_values": {
+    "checked": true,
+    "expected": [
+      "draft",
+      "sent",
+      "to approve",
+      "purchase",
+      "done",
+      "cancel"
+    ],
+    "expected_but_missing": [],
+    "observed": [
+      "draft",
+      "sent",
+      "to approve",
+      "purchase",
+      "done",
+      "cancel"
+    ],
+    "present_but_not_in_decision": []
+  },
+  "transport": {
+    "encrypted": false,
+    "environment": "TEST",
+    "note": "Plain HTTP: the database name, user id and API key were sent unencrypted.",
+    "pinned_address": "http://192.168.1.4:8080",
+    "requests_sent": 2,
+    "scheme": "http"
+  }
+}

@@ -1,0 +1,220 @@
+"""Synchronisation service: copies approved Odoo fields from a provider into PostgreSQL.
+
+The service only sees a ``RecordProvider``; it never talks to Odoo itself. Each page is stored in its own
+transaction together with the cursor/watermark, so a failure leaves earlier committed pages and the
+previously cached records untouched (nothing is deleted or blanked on failure).
+
+Known limits: records deleted in Odoo are not detected; a full pass that stops at a cap restarts from the
+beginning on the next run; Odoo date strings are assumed to be 'YYYY-MM-DD HH:MM:SS' in UTC (unverified).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Mapping
+
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL,
+                             STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
+from app.sync.approved_fields import ALLOWED_MODELS, APPROVED_FIELDS
+from app.sync.odoo_provider import validate_approved_fields
+from app.sync.provider import ProviderError, RecordProvider
+
+ODOO_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+class SyncRefused(Exception):
+    """The sync was not started (wrong environment, unknown model, run already in progress)."""
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    run_id: int
+    model: str
+    mode: str
+    status: str
+    pages_fetched: int
+    records_seen: int
+    records_inserted: int
+    records_updated: int
+    error_code: str | None = None
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _upsert(session: Session, values: list[dict]) -> None:
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        insert = postgresql.insert
+    elif dialect == "sqlite":  # isolated unit tests only
+        insert = sqlite.insert
+    else:
+        raise SyncRefused("Unsupported database dialect.")
+    stmt = insert(OdooRecord)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["source_environment", "model", "odoo_id"],
+        set_={"data": stmt.excluded.data, "odoo_write_date": stmt.excluded.odoo_write_date,
+              "last_synced_at": stmt.excluded.last_synced_at, "last_run_id": stmt.excluded.last_run_id})
+    session.execute(stmt, values)
+
+
+class SyncService:
+    def __init__(self, session_factory: sessionmaker[Session], provider: RecordProvider, *,
+                 approved_fields: Mapping[str, tuple[str, ...]] | None = None,
+                 clock: Callable[[], datetime] = _utcnow, page_size: int = 200, max_pages: int = 200,
+                 max_records: int = 50_000, stale_after: timedelta = timedelta(hours=1),
+                 overlap: timedelta = timedelta(minutes=10)):
+        if provider.source_environment != SOURCE_TEST:
+            raise SyncRefused("Only the TEST source environment is supported. Production is refused.")
+        self._sf, self._provider, self._clock = session_factory, provider, clock
+        self._approved = approved_fields if approved_fields is not None else APPROVED_FIELDS
+        self._page_size, self._max_pages, self._max_records = page_size, max_pages, max_records
+        self._stale_after, self._overlap = stale_after, overlap
+
+    # -- run bookkeeping -------------------------------------------------------------------------
+    def _start_run(self, model: str, mode: str) -> int:
+        now = self._clock()
+        with self._sf() as s:
+            s.execute(update(SyncRun).where(
+                SyncRun.source_environment == SOURCE_TEST, SyncRun.model == model,
+                SyncRun.status == STATUS_RUNNING, SyncRun.started_at < now - self._stale_after
+            ).values(status=STATUS_FAILED, finished_at=now, error_code="stale_run",
+                     error_message="The run did not finish and was marked failed."))
+            run = SyncRun(source_environment=SOURCE_TEST, model=model, mode=mode, status=STATUS_RUNNING,
+                          started_at=now)
+            s.add(run)
+            try:
+                s.commit()
+            except IntegrityError:
+                s.rollback()
+                raise SyncRefused("A sync for this model is already running.") from None
+            return run.id
+
+    def _finish_run(self, run_id: int, model: str, status: str, counts: dict, code: str | None = None,
+                    message: str | None = None) -> None:
+        now = self._clock()
+        with self._sf() as s:
+            s.execute(update(SyncRun).where(SyncRun.id == run_id).values(
+                status=status, finished_at=now, error_code=code, error_message=message, **counts))
+            state = s.get(SyncState, (SOURCE_TEST, model)) or SyncState(source_environment=SOURCE_TEST, model=model)
+            state.last_attempt_at, state.last_error_code = now, code
+            if status in (STATUS_SUCCESS,):
+                state.last_success_at = now
+            s.merge(state)
+            s.commit()
+
+    # -- main entry point ------------------------------------------------------------------------
+    def sync_model(self, model: str, *, force_full: bool = False) -> SyncResult:
+        if model not in ALLOWED_MODELS:
+            raise SyncRefused("This model is not on the read-only allowlist.")
+        with self._sf() as s:
+            state = s.get(SyncState, (SOURCE_TEST, model))
+            wm = (state.watermark_write_date, state.watermark_id or 0) if state and state.watermark_write_date else None
+        mode = MODE_INCREMENTAL if (wm and not force_full) else MODE_FULL
+        run_id = self._start_run(model, mode)
+        counts = {"pages_fetched": 0, "records_seen": 0, "records_inserted": 0, "records_updated": 0}
+        try:
+            fields = tuple(self._approved.get(model, ()))
+            if not fields:
+                raise ProviderError("no_approved_fields", "No fields are approved for this model yet.")
+            catalog = self._provider.discover_fields(model)
+            validate_approved_fields(model, fields, catalog)
+            self._store_catalog(model, catalog)
+            if mode == MODE_INCREMENTAL and not (catalog.get("write_date") and catalog["write_date"].type == "datetime"):
+                mode, wm = MODE_FULL, None  # no reliable modification timestamp: fall back to a full pass
+            status = self._run_pages(run_id, model, fields, mode, wm, counts, catalog)
+            self._finish_run(run_id, model, status, counts)
+            return SyncResult(run_id, model, mode, status, **counts)
+        except ProviderError as exc:
+            return self._fail(run_id, model, mode, counts, exc.code, exc.message)
+        except SQLAlchemyError:
+            return self._fail(run_id, model, mode, counts, "database_error", "A database error occurred.")
+        except Exception as exc:  # message deliberately omits exception text (could hold secrets)
+            return self._fail(run_id, model, mode, counts, "internal_error", f"Unexpected {type(exc).__name__}.")
+
+    def _fail(self, run_id, model, mode, counts, code, message) -> SyncResult:
+        self._finish_run(run_id, model, STATUS_FAILED, counts, code, message)
+        return SyncResult(run_id, model, mode, STATUS_FAILED, **counts, error_code=code)
+
+    def _store_catalog(self, model: str, catalog) -> None:
+        now = self._clock()
+        with self._sf() as s:
+            s.execute(delete(OdooFieldCatalog).where(OdooFieldCatalog.source_environment == SOURCE_TEST,
+                                                     OdooFieldCatalog.model == model))
+            s.add_all(OdooFieldCatalog(source_environment=SOURCE_TEST, model=model, field_name=f.name,
+                                       field_type=f.type, label=(f.label or None) and f.label[:256],
+                                       relation=f.relation, stored=f.stored, discovered_at=now)
+                      for f in catalog.values())
+            s.commit()
+
+    def _run_pages(self, run_id, model, fields, mode, wm, counts, catalog) -> str:
+        incremental = mode == MODE_INCREMENTAL
+        pass_start = (self._clock() - self._overlap).astimezone(timezone.utc).strftime(ODOO_DATE_FORMAT)
+        after_id: int | None = None
+        after_wd = wm[0] if incremental else None
+        if incremental:
+            after_id = wm[1]
+        while True:
+            if counts["pages_fetched"] >= self._max_pages or counts["records_seen"] >= self._max_records:
+                return STATUS_PARTIAL
+            page = self._provider.fetch_page(model, fields, after_id=after_id, after_write_date=after_wd,
+                                             incremental=incremental, limit=self._page_size)
+            counts["pages_fetched"] += 1
+            last_wd = last_id = None
+            if page.records:
+                last = page.records[-1]
+                last_id = last["id"]
+                if incremental:
+                    last_wd = last.get("write_date")
+                    if not isinstance(last_wd, str) or not last_wd:
+                        raise ProviderError("bad_response", "A record is missing its modification time.")
+                self._store_page(run_id, model, fields, page.records, counts,
+                                 (last_wd, last_id) if incremental else None)
+                after_id = last_id
+                after_wd = last_wd if incremental else None
+            if not page.has_more or not page.records:
+                break
+        if not incremental:  # a completed full pass sets the incremental watermark
+            with self._sf() as s:
+                st = s.get(SyncState, (SOURCE_TEST, model)) or SyncState(source_environment=SOURCE_TEST, model=model)
+                if catalog.get("write_date") and catalog["write_date"].type == "datetime":
+                    st.watermark_write_date, st.watermark_id = pass_start, 0
+                s.merge(st)
+                s.commit()
+        return STATUS_SUCCESS
+
+    def _store_page(self, run_id, model, fields, rows, counts, watermark) -> None:
+        now = self._clock()
+        ids = [r["id"] for r in rows]
+        with self._sf() as s:
+            try:
+                existing = set(s.scalars(select(OdooRecord.odoo_id).where(
+                    OdooRecord.source_environment == SOURCE_TEST, OdooRecord.model == model,
+                    OdooRecord.odoo_id.in_(ids))))
+                values = {}
+                for r in rows:  # approved fields only; duplicate ids within a page collapse to the last copy
+                    wd = r.get("write_date")
+                    values[r["id"]] = {
+                        "source_environment": SOURCE_TEST, "model": model, "odoo_id": r["id"],
+                        "data": {f: r.get(f) for f in fields},
+                        "odoo_write_date": wd if isinstance(wd, str) else None,
+                        "first_seen_at": now, "last_synced_at": now, "last_run_id": run_id}
+                _upsert(s, list(values.values()))
+                if watermark:
+                    st = s.get(SyncState, (SOURCE_TEST, model)) or SyncState(source_environment=SOURCE_TEST, model=model)
+                    st.watermark_write_date, st.watermark_id = watermark
+                    s.merge(st)
+                s.commit()
+            except Exception:
+                s.rollback()
+                raise
+        new = len(set(ids) - existing)
+        counts["records_seen"] += len(values)
+        counts["records_inserted"] += new
+        counts["records_updated"] += len(values) - new

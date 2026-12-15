@@ -1,0 +1,8 @@
+Backup before Phase 1 Step 1 (dashboard settings). 2026-12-14 12:59 IST (07:29 UTC).
+Files that Step 1 modifies, as they were just before (copied; originals only read):
+  working/requirements.txt  107 bytes  mtime 1797231716515  SHA-256 933408c0cc98e8b5edae052f37c68cc4e59943363ab44c47bf1a0e15a717dcda
+  working/.env.example      1221 bytes mtime 1797231714596  SHA-256 3cf23391b1f458c78d2b6ade9140921f87dbab0be3e36f04c8bd8252ff8fa0cd
+  working/.gitignore        64 bytes   mtime 1797231715060  SHA-256 0326d6bd56134a93f7df861be8cb13b32b5b38c1c8d0c5f0559a3413227110f1
+Restore: copy these three files back over the ones in working/.
+Step 1 also CREATES app/core/__init__.py, app/core/settings.py and tests/test_dash_settings.py (nothing to back up).
+Frozen files were verified unchanged before this step: config fa153067...6016, connector 7f192fab...7419, script c3c73311...6647.

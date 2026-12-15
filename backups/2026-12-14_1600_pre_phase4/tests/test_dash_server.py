@@ -1,0 +1,78 @@
+"""Separate application assembly (app/server.py). app/main.py and its no-routes test stay unchanged."""
+import sys
+import types
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import ConfigError
+from app.core.settings import DashboardSettings, load_dashboard_settings
+from app.main import app as stub_app
+from app import server
+
+SECRET = "x" * 8 + "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def settings(**extra):
+    env = {"DASHBOARD_JWT_SECRET": SECRET, **extra}
+    return load_dashboard_settings(env)
+
+
+def paths(app):
+    return {r.path for r in app.routes}
+
+
+def test_main_stub_is_unchanged_and_still_has_no_business_routes():
+    assert paths(stub_app) <= {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+
+
+def test_server_app_has_only_health_plus_docs_in_development():
+    app = server.create_app(settings())
+    assert paths(app) == {"/health", "/health/ready", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+
+
+def test_production_disables_docs():
+    url = "postgresql+psycopg://u:p@db.company.example/d?sslmode=verify-full"
+    app = server.create_app(settings(DASHBOARD_ENV="production", DASHBOARD_PROD_DATABASE_URL=url))
+    assert paths(app) == {"/health", "/health/ready"}
+
+
+def test_health_returns_status_only_and_needs_no_database_or_odoo(no_network):
+    r = TestClient(server.create_app(settings())).get("/health")
+    assert r.status_code == 200 and r.json() == {"status": "ok"} and no_network == []
+
+
+def test_only_get_is_allowed_on_health():
+    c = TestClient(server.create_app(settings()))
+    for m in ("post", "put", "delete", "patch"):
+        assert getattr(c, m)("/health").status_code == 405
+
+
+def test_settings_are_attached_without_leaking_secrets_in_responses():
+    app = server.create_app(settings())
+    assert app.state.settings.jwt_secret == SECRET
+    assert SECRET not in TestClient(app).get("/openapi.json").text
+
+
+def test_server_module_uses_only_the_existing_database_layer_and_nothing_else():
+    code = open(server.__file__).read()
+    for banned in ("app.sync", "app.odoo", "xmlrpc", "os.environ", "getenv", "create_engine", "sqlite", "print(", "logging"):
+        assert banned not in code
+    assert "from app.db.session import make_engine" in code
+
+
+def test_serve_binds_loopback_only(monkeypatch):
+    calls = []
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda app, host, port: calls.append((host, port))))
+    server.serve(settings(DASHBOARD_PORT="8123"))
+    assert calls == [("127.0.0.1", 8123)]
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::", "localhost", ""])
+def test_serve_refuses_any_other_bind_address(monkeypatch, host):
+    calls = []
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda *a, **k: calls.append(1)))
+    s = DashboardSettings(environment="development", jwt_secret=SECRET, bind_host=host, port=8000, database_url=None)
+    with pytest.raises(ConfigError):
+        server.serve(s)
+    assert calls == []

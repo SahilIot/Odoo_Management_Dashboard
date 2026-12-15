@@ -1,0 +1,9 @@
+Backup created 2026-12-14 before applying the N1/N2 fixes to working/scripts/verify_odoo_metadata.py.
+
+Change description : N1 (hard-link destination safety: resolved folder, follow_symlinks=False, temp-file
+                     identity check) and N2 (identical JSON options for the pre-check and the real write).
+Original file      : working/scripts/verify_odoo_metadata.py  (the v2 script)
+Original SHA-256   : 6f9898dc82dcfdab68cd5fd0c9ee0759ba82cf8dc8b69d32781b894c475e8a28
+Original size      : 29958 bytes
+Restore            : copy scripts/verify_odoo_metadata.py from this folder back over the working copy.
+Reference release  : releases/v2/ is untouched and also holds this exact file.

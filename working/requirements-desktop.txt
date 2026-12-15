@@ -1,0 +1,8 @@
+# Desktop application only (Phase 5). The backend does NOT need these; install into the same or a separate venv:
+#   python -m pip install -r requirements-desktop.txt
+# Python 3.12 is supported by all PySide6 6.7+ releases.
+PySide6>=6.7,<7
+httpx>=0.27,<1
+# test only
+pytest>=8.0
+pytest-qt>=4.4,<5

@@ -1,0 +1,20 @@
+Backup of the CURRENT (stripped) versions of two frozen files, taken before restoration.
+Date/time: 2026-12-14 12:55 IST (2026-12-14 07:25 UTC)
+
+Original paths (on the owner's PC):
+  /home/sahil/Projects/odoo_management_dashboard/working/app/config.py
+      7128 bytes, device mtime 1797232861012 (2026-12-14 07:21:01 UTC)
+      SHA-256 7eb0177aa7e55d970a561fe2e3d3c8690a151eb6b308ffef395f268461a9e9ec
+  /home/sahil/Projects/odoo_management_dashboard/working/app/odoo/xmlrpc_connector.py
+      13243 bytes, device mtime 1797232857193 (2026-12-14 07:20:57 UTC)
+      SHA-256 f7421107de00e0f8b86022810054efeef1dded876d3e20c7b893f37257205f91
+
+Reason: both files lost their docstrings (code is identical to the verified v2 source after
+docstrings are removed). They are replaced byte-for-byte from releases/v2/source/.
+Approved hashes they are restored to:
+  app/config.py                fa1530674a362adf552b5847a562306752f5851b276ad97f8ac7c10c6c686016 (8075 bytes)
+  app/odoo/xmlrpc_connector.py 7f192fab20219c7ec5e657c1ccb8887d1f3065b90d86e9a8b420f1d6857c7419 (15158 bytes)
+
+Backups were made by copying; the originals were only read. Their unchanged state is re-checked
+by size/mtime/SHA-256 immediately before restoration (mtime guard on the write).
+Restore the stripped copies only if you need to inspect them: do not use them as the project source.

@@ -1,0 +1,6 @@
+Backup before removing one obsolete assertion. 2026-12-14 13:06 IST (07:36 UTC).
+File: working/tests/test_verify_script.py  14224 bytes  mtime 1797231717911  SHA-256 b509153927af6a868bc3562d88904eca18b5cfac9d234c59f41973909691a3d2
+Change (owner-approved): remove the single line   assert not (ROOT / ".env").exists()   from
+test_script_has_no_credential_channels_or_write_calls. Nothing else in the file changes.
+The owner's working/.env was not read, copied, moved, modified or deleted.
+Restore: copy this file back over working/tests/test_verify_script.py.

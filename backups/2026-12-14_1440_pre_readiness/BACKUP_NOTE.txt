@@ -1,0 +1,2 @@
+Originals of app/server.py, app/db/session.py, tests/test_dash_server.py before the readiness-check change.
+Restore by copying back to working/ at the same relative paths.

@@ -1,0 +1,2 @@
+Originals before the F1 fix (reject # in database URLs).
+Restore by copying back to working/ at the same relative paths.

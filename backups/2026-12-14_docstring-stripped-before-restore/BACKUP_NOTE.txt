@@ -1,0 +1,4 @@
+State before docstring restoration (2026-12-14, ~12:45 local).
+File: working/scripts/verify_odoo_metadata.py
+Size 26059 bytes, SHA-256 ecc100a9db5d1d9d... (module docstring and other docstrings/one comment stripped by an unidentified process after the 12:33 sync; code otherwise identical to the reviewed N1/N2 script).
+Restored to the reviewed N1/N2 script, SHA-256 c3c73311b7a4024ce62695e4423bf88a510742b643913624a6444ec2d0566647.
