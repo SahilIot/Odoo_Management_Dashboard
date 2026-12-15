@@ -72,6 +72,8 @@ class PurchaseSummary:
     confirmed_value: tuple[CurrencyTotal, ...]
     data_as_of: str | None
     link: LinkInfo
+    truncated: bool = False            # older servers do not send it: treated as "not truncated"
+    record_limit: int = 0
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,8 @@ class PurchaseListing:
     page_size: int
     pages: int
     link: LinkInfo
+    truncated: bool = False
+    record_limit: int = 0
 
 
 @dataclass(frozen=True)
@@ -113,6 +117,19 @@ def _count(d, key: str) -> int:
     if value < 0:
         raise UnexpectedResponse()
     return value
+
+
+def _truncation(d) -> tuple[bool, int]:
+    """(truncated, record_limit). Both are optional (older servers); a wrong type is an unexpected response."""
+    truncated = d.get("truncated")
+    limit = d.get("record_limit")
+    if truncated is None and limit is None:
+        return False, 0
+    if truncated is not None and not isinstance(truncated, bool):
+        raise UnexpectedResponse()
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 0):
+        raise UnexpectedResponse()
+    return bool(truncated), limit or 0
 
 
 def _name(d, key: str) -> str | None:
@@ -139,7 +156,7 @@ def parse_summary(data: Any) -> PurchaseSummary:
     return PurchaseSummary(*(_count(d, k) for k in ("total", "draft", "pending_approval", "confirmed", "cancelled", "other",
                                                       "open", "closed", "unassigned")),
                            confirmed_value=totals, data_as_of=_need(d, "data_as_of", str, optional=True),
-                           link=parse_link_info(d.get("link")))
+                           link=parse_link_info(d.get("link")), **dict(zip(("truncated", "record_limit"), _truncation(d))))
 
 
 def parse_row(data: Any, base: str | None) -> PurchaseRow:
@@ -163,7 +180,8 @@ def parse_listing(data: Any) -> PurchaseListing:
     if not isinstance(items, list) or len(items) > 200:
         raise UnexpectedResponse()
     return PurchaseListing(tuple(parse_row(i, link.base) for i in items), _count(d, "total"), _need(d, "page", int),
-                           _need(d, "page_size", int), _count(d, "pages"), link)
+                           _need(d, "page_size", int), _count(d, "pages"), link,
+                           **dict(zip(("truncated", "record_limit"), _truncation(d))))
 
 
 def parse_options(data: Any) -> PurchaseOptions:
@@ -176,3 +194,61 @@ def parse_options(data: Any) -> PurchaseOptions:
         return tuple((_need(_mapping(i), "id", int), _need(_mapping(i), "name", str)) for i in items)
 
     return PurchaseOptions(pairs("suppliers"), pairs("users"))
+
+
+SYNC_STATES = ("never_synced", "running", "success", "partial", "failed", "interrupted")
+
+
+@dataclass(frozen=True)
+class SyncAttempt:
+    status: str
+    mode: str | None
+    started_at: str | None
+    finished_at: str | None
+    records_seen: int
+    error_code: str | None
+
+
+@dataclass(frozen=True)
+class SyncSuccess:
+    mode: str | None
+    started_at: str | None
+    finished_at: str | None
+    records_seen: int
+
+
+@dataclass(frozen=True)
+class PurchaseSyncStatus:
+    state: str
+    latest_attempt: SyncAttempt | None
+    last_success: SyncSuccess | None
+    stale_after_seconds: int
+
+
+def _opt_text(d, key: str) -> str | None:
+    value = _need(d, key, str, optional=True)
+    if value is not None and len(value) > 64:
+        raise UnexpectedResponse()
+    return value
+
+
+def parse_sync_status(data: Any) -> PurchaseSyncStatus:
+    """Strict: an unknown state or a wrongly typed field is an unexpected response (the page then shows no status)."""
+    d = _mapping(data)
+    state = _need(d, "state", str)
+    if state not in SYNC_STATES:
+        raise UnexpectedResponse()
+    attempt = d.get("latest_attempt")
+    success = d.get("last_success")
+    latest = None
+    if attempt is not None:
+        a = _mapping(attempt)
+        latest = SyncAttempt(_need(a, "status", str), _opt_text(a, "mode"), _opt_text(a, "started_at"), _opt_text(a, "finished_at"),
+                             _count(a, "records_seen"), _opt_text(a, "error_code"))
+    last_ok = None
+    if success is not None:
+        o = _mapping(success)
+        last_ok = SyncSuccess(_opt_text(o, "mode"), _opt_text(o, "started_at"), _opt_text(o, "finished_at"), _count(o, "records_seen"))
+    if (state == "never_synced") != (latest is None):
+        raise UnexpectedResponse()
+    return PurchaseSyncStatus(state, latest, last_ok, _count(d, "stale_after_seconds"))

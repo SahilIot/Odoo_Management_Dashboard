@@ -35,7 +35,10 @@ BUSINESS_FREE_ROUTES = {"/health", "/health/ready", "/auth/login", "/auth/logout
                         "/admin/users/{user_id}", "/admin/departments"}
 # Stage B: read-only Purchase dashboard (GET only; see tests/test_purchase_api.py)
 PURCHASE_ROUTES = {"/purchases", "/purchases/summary", "/purchases/status-distribution", "/purchases/options",
-                   "/purchases/{order_id}"}
+                   "/purchases/sync-status", "/purchases/{order_id}"}
+# Stage 6A: read-only Purchase Intelligence (GET only; see tests/test_purchase_intelligence.py)
+PURCHASE_ROUTES |= {"/purchases/intelligence/overview", "/purchases/intelligence/late", "/purchases/intelligence/suppliers",
+                    "/purchases/intelligence/follow-up"}
 
 
 def test_server_app_has_only_health_auth_admin_purchase_routes_plus_docs_in_development():
@@ -79,9 +82,13 @@ def test_server_module_uses_only_the_existing_database_layer_and_nothing_else():
 
 def test_serve_binds_loopback_only(monkeypatch):
     calls = []
-    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda app, host, port: calls.append((host, port))))
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(
+        run=lambda app, host, port, **kw: calls.append((host, port, kw))))
     server.serve(settings(DASHBOARD_PORT="8123"))
-    assert calls == [("127.0.0.1", 8123)]
+    assert [c[:2] for c in calls] == [("127.0.0.1", 8123)]
+    assert calls[0][2]["access_log"] is False
+    from app.core.log import uvicorn_log_config
+    assert calls[0][2]["log_config"] == uvicorn_log_config()    # uvicorn's own access line is off
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::", "localhost", ""])

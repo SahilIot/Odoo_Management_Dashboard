@@ -1,14 +1,13 @@
 """Main dashboard window: sidebar navigation, identity header, pages, logout."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QHBoxLayout, QListWidget, QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 from desktop import navigation
 from desktop.api.client import ApiClient
 from desktop.api.models import CurrentUser
-from desktop.ui.purchase_page import PurchaseDashboardPage
+from desktop.ui.purchase_intelligence import PurchaseWorkspace
 from desktop.ui.pages import DashboardPage, DepartmentsPage, PendingPage, UsersPage, plain_label
 from desktop.workers import TaskRunner
 
@@ -66,7 +65,7 @@ class MainWindow(QMainWindow):
         elif section.kind == navigation.KIND_DEPARTMENTS:
             page = DepartmentsPage(self._api, self._runner)
         elif section.kind == navigation.KIND_DEPARTMENT and section.department == "PURCHASE":
-            page = PurchaseDashboardPage(self._api, self._runner)
+            page = PurchaseWorkspace(self._api, self._runner)
         else:
             return PendingPage(section.title)
         page.session_expired.connect(self.session_expired.emit)

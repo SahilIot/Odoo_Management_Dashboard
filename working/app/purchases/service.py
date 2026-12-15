@@ -7,7 +7,7 @@ and SQLite. Nothing here writes, contacts Odoo or reads any field other than the
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Iterable, Sequence
 
@@ -17,7 +17,9 @@ from app.auth.scope import DepartmentScope
 from app.purchases import rules
 from app.purchases.links import MODEL, build_purchase_url
 from app.sync.approved_fields import APPROVED_FIELDS
-from app.sync.purchase_cache import MAX_ORDERS, purchase_as_of, purchase_rows
+from app.sync import purchase_cache
+from app.sync.purchase_cache import (STALE_AFTER, purchase_as_of, purchase_row_by_id, purchase_rows, purchase_rows_flagged,
+                                     purchase_sync_runs)
 
 MAX_OPTIONS = 500
 DATE_FIELDS = ("order", "expected")
@@ -81,6 +83,23 @@ def to_order(row) -> Order | None:
 
 def load_orders(session: Session, scope: DepartmentScope) -> list[Order]:
     return [o for o in map(to_order, purchase_rows(session, scope)) if o is not None]
+
+
+def load_orders_flagged(session: Session, scope: DepartmentScope) -> tuple[list[Order], bool]:
+    """``load_orders`` plus a flag: True when the cache holds more orders than the display limit (the rest are not shown)."""
+    rows, truncated = purchase_rows_flagged(session, scope)
+    return [o for o in map(to_order, rows) if o is not None], truncated
+
+
+def load_order(session: Session, scope: DepartmentScope, order_id: int) -> Order | None:
+    """One order by id through a scoped primary-key lookup; it does not load the rest of the cache."""
+    row = purchase_row_by_id(session, scope, order_id)
+    return to_order(row) if row is not None else None
+
+
+def record_limit() -> int:
+    """The display limit reported to clients alongside ``truncated``."""
+    return purchase_cache.MAX_ORDERS
 
 
 def data_as_of(session: Session, scope: DepartmentScope) -> datetime | None:
@@ -193,3 +212,65 @@ def order_out(o: Order, web_base: str | None) -> dict:
             "amount_total": f"{o.amount:.2f}" if o.amount is not None else None,
             "currency": pair(o.currency), "last_updated": iso(o.write_date),
             "record_url": build_purchase_url(web_base, o.id)}
+
+
+# ---- last sync status ------------------------------------------------------------------------------------------------------
+# Error codes the synchroniser records. Anything else is reported as "other"; the stored error message is never returned.
+SYNC_ERROR_CODES = frozenset({
+    "stale_run", "database_error", "internal_error", "no_approved_fields", "bad_response", "bad_configuration", "bad_request",
+    "bad_limit", "api_error", "auth_failed", "access_denied", "connection_failed", "timeout", "tls_failed", "host_unresolved",
+    "http_status", "insecure_transport", "destination_not_allowed", "redirect_refused", "response_too_large",
+    "unsupported_encoding", "method_not_allowed", "model_not_allowed", "model_unavailable", "field_not_approved",
+    "forbidden_field", "unknown_field", "no_fields"})
+SYNC_MODES = frozenset({"full", "incremental"})
+
+
+def _utc(value: datetime) -> datetime:
+    """Timezone-aware UTC. A naive value is taken to be UTC (the cache and the app clock both work in UTC)."""
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+SYNC_STATUSES = ("running", "success", "partial", "failed")
+
+
+def _known_status(status) -> str:
+    """Only the four statuses the synchroniser writes are ever returned; anything else is reported as failed."""
+    return status if status in SYNC_STATUSES else "failed"
+
+
+def _sync_state(run, now: datetime) -> str:
+    if run is None:
+        return "never_synced"
+    status = _known_status(run.status)
+    if status == "running":
+        return "interrupted" if _utc(run.started_at) < _utc(now) - STALE_AFTER else "running"
+    return status
+
+
+def _sync_error(code: str | None) -> str | None:
+    if code is None:
+        return None
+    return code if code in SYNC_ERROR_CODES else "other"
+
+
+def _when(value: datetime | None) -> str | None:
+    return _utc(value).strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
+
+
+def sync_status(session: Session, scope: DepartmentScope, now: datetime) -> dict:
+    """Latest attempt, latest success and the derived state of the Purchase Order sync (read-only, sanitised)."""
+    latest, success = purchase_sync_runs(session, scope)
+    return sync_status_from_runs(latest, success, now)
+
+
+def sync_status_from_runs(latest, success, now: datetime) -> dict:
+    """The same sanitised status built from runs that were already read (no query)."""
+    attempt = None if latest is None else {
+        "status": _known_status(latest.status), "mode": latest.mode if latest.mode in SYNC_MODES else None,
+        "started_at": _when(latest.started_at), "finished_at": _when(latest.finished_at),
+        "records_seen": max(int(latest.records_seen or 0), 0), "error_code": _sync_error(latest.error_code)}
+    last_ok = None if success is None else {
+        "mode": success.mode if success.mode in SYNC_MODES else None, "started_at": _when(success.started_at),
+        "finished_at": _when(success.finished_at), "records_seen": max(int(success.records_seen or 0), 0)}
+    return {"state": _sync_state(latest, now), "latest_attempt": attempt, "last_success": last_ok,
+            "stale_after_seconds": int(STALE_AFTER.total_seconds())}

@@ -6,6 +6,8 @@ code and no SQL. It is a separate client from the frozen connector used for the 
 """
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from typing import Any, Protocol
 
 from app.sync.approved_fields import (ALLOWED_MODELS, APPROVED_FIELDS, FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS,
@@ -15,6 +17,54 @@ from app.sync.provider import FieldInfo, Page, ProviderError
 READ_METHODS: frozenset[str] = frozenset({"fields_get", "search_read"})
 MAX_PAGE_SIZE = 500
 FIELD_ATTRIBUTES = ["string", "type", "relation", "store"]
+
+# The only two orderings the provider ever builds, and the only scalar field types it will approve.
+ORDER_FULL = "id asc"
+ORDER_INCREMENTAL = "write_date asc, id asc"
+ALLOWED_ORDERS: frozenset[str] = frozenset({ORDER_FULL, ORDER_INCREMENTAL})
+SCALAR_FIELD_TYPES: frozenset[str] = frozenset({
+    "char", "text", "integer", "float", "monetary", "boolean", "date", "datetime", "selection",
+})
+_ODOO_DATETIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}")
+
+# Fixed, secret-free text for every error code that may leave the provider. A code that is not listed here
+# becomes ``api_error``; the text a transport supplied is never forwarded.
+SAFE_ERROR_MESSAGES: dict[str, str] = {
+    "model_not_allowed": "This model is not on the read-only allowlist.",
+    "method_not_allowed": "Only read methods are permitted.",
+    "bad_request": "The request was not in an accepted read-only shape.",
+    "bad_response": "The Odoo response could not be read.",
+    "bad_configuration": "The Odoo connection settings are not valid.",
+    "insecure_transport": "The Odoo address is not allowed for sending credentials.",
+    "auth_failed": "Odoo did not accept the credentials.",
+    "access_denied": "Odoo refused access to the requested data.",
+    "api_error": "The Odoo API returned an error.",
+    "timeout": "The Odoo request timed out.",
+    "connection_failed": "The Odoo server could not be reached.",
+    "tls_failed": "The secure connection could not be verified.",
+    "host_unresolved": "The Odoo server name could not be resolved.",
+    "http_status": "The Odoo server returned an unexpected HTTP status.",
+    "destination_not_allowed": "The Odoo address is not an allowed destination.",
+    "redirect_refused": "The Odoo server tried to redirect the request.",
+    "response_too_large": "The Odoo response was larger than allowed.",
+    "unsupported_encoding": "The Odoo response used an unsupported encoding.",
+    "model_unavailable": "The model is not available on the Odoo server.",
+}
+
+
+def valid_odoo_datetime(value: object) -> bool:
+    """True only for a real calendar timestamp in Odoo's ``YYYY-MM-DD HH:MM:SS`` form (ASCII digits only)."""
+    if not isinstance(value, str) or not _ODOO_DATETIME.fullmatch(value):
+        return False
+    try:
+        datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return False
+    return True
+
+
+def _plain_int(value: object, minimum: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
 
 
 class RpcTransport(Protocol):
@@ -28,20 +78,24 @@ class OdooReadOnlyProvider:
         self._transport = transport
 
     def _call(self, model: str, method: str, args: list, kwargs: dict) -> Any:
-        if model not in ALLOWED_MODELS:
-            raise ProviderError("model_not_allowed", "This model is not on the read-only allowlist.")
-        if method not in READ_METHODS:
-            raise ProviderError("method_not_allowed", "Only read methods are permitted.")
+        if not isinstance(model, str) or model not in ALLOWED_MODELS:
+            raise ProviderError("model_not_allowed", SAFE_ERROR_MESSAGES["model_not_allowed"])
+        if not isinstance(method, str) or method not in READ_METHODS:
+            raise ProviderError("method_not_allowed", SAFE_ERROR_MESSAGES["method_not_allowed"])
+        validate_request(model, method, args, kwargs)  # nothing malformed ever reaches the transport
         try:
             return self._transport.call(model, method, args, kwargs)
-        except ProviderError:
-            raise
+        except ProviderError as exc:
+            code = getattr(exc, "code", None)
+            if not isinstance(code, str) or code not in SAFE_ERROR_MESSAGES:
+                code = "api_error"
+            raise ProviderError(code, SAFE_ERROR_MESSAGES[code]) from None
         except TimeoutError:
-            raise ProviderError("timeout", "The Odoo request timed out.") from None
+            raise ProviderError("timeout", SAFE_ERROR_MESSAGES["timeout"]) from None
         except (ConnectionError, OSError):
-            raise ProviderError("connection_failed", "The Odoo server could not be reached.") from None
+            raise ProviderError("connection_failed", SAFE_ERROR_MESSAGES["connection_failed"]) from None
         except Exception:  # never forward the original text: it could contain credentials
-            raise ProviderError("api_error", "The Odoo API returned an error.") from None
+            raise ProviderError("api_error", SAFE_ERROR_MESSAGES["api_error"]) from None
 
     def discover_fields(self, model: str) -> dict[str, FieldInfo]:
         raw = self._call(model, "fields_get", [], {"attributes": FIELD_ATTRIBUTES})
@@ -63,14 +117,18 @@ class OdooReadOnlyProvider:
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_PAGE_SIZE:
             raise ProviderError("bad_limit", f"The page size must be between 1 and {MAX_PAGE_SIZE}.")
         enforce_approved_list(model, fields)
+        if after_id is not None and not _plain_int(after_id, 0):
+            raise ProviderError("bad_request", "The id cursor must be a whole number of zero or more.")
+        if after_write_date is not None and not valid_odoo_datetime(after_write_date):
+            raise ProviderError("bad_request", "The modification-time cursor is not a valid timestamp.")
         if incremental:
-            order = "write_date asc, id asc"
+            order = ORDER_INCREMENTAL
             domain: list = []
             if after_write_date is not None:
                 domain = ["|", ["write_date", ">", after_write_date],
                           "&", ["write_date", "=", after_write_date], ["id", ">", after_id or 0]]
         else:
-            order = "id asc"
+            order = ORDER_FULL
             domain = [["id", ">", after_id]] if after_id is not None else []
         wanted = list(dict.fromkeys(list(fields) + ["id"] + (["write_date"] if incremental else [])))
         rows = self._call(model, "search_read", [domain],
@@ -81,13 +139,66 @@ class OdooReadOnlyProvider:
 
 
 def enforce_approved_list(model: str, fields: tuple[str, ...]) -> None:
-    """For a model with an approved list, only those fields (plus the technical id/write_date) may be requested."""
+    """Only approved fields (plus the technical id/write_date) may be requested; fails closed.
+
+    A model that is not allowed, or that has no approved list, is refused outright: an empty list means
+    "nothing approved", never "anything goes".
+    """
+    if not isinstance(model, str) or model not in ALLOWED_MODELS:
+        raise ProviderError("model_not_allowed", SAFE_ERROR_MESSAGES["model_not_allowed"])
     approved = APPROVED_FIELDS.get(model, ())
     if not approved:
-        return
+        raise ProviderError("field_not_approved", "No fields are approved for this model, so none may be requested.")
+    if not isinstance(fields, (tuple, list)):
+        raise ProviderError("bad_request", SAFE_ERROR_MESSAGES["bad_request"])
     allowed = set(approved) | set(TECHNICAL_FIELDS)
     if any(not isinstance(f, str) or f not in allowed for f in fields):
         raise ProviderError("field_not_approved", "A requested field is not on the approved list for this model.")
+
+
+def _bad_request() -> ProviderError:
+    return ProviderError("bad_request", SAFE_ERROR_MESSAGES["bad_request"])
+
+
+def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
+    """Check the exact shape of a read request before it can reach the transport (model and method already checked)."""
+    if not isinstance(args, list) or not isinstance(kwargs, dict):
+        raise _bad_request()
+    if method == "fields_get":
+        if args != [] or set(kwargs) != {"attributes"} or kwargs["attributes"] != FIELD_ATTRIBUTES:
+            raise _bad_request()
+        return
+    # search_read: one domain argument and exactly fields / limit / order.
+    if len(args) != 1 or set(kwargs) != {"fields", "limit", "order"}:
+        raise _bad_request()
+    fields, limit, order = kwargs["fields"], kwargs["limit"], kwargs["order"]
+    if not isinstance(fields, list) or not fields or len(set(fields)) != len(fields):
+        raise _bad_request()
+    enforce_approved_list(model, tuple(fields))
+    if not _plain_int(limit, 1) or limit > MAX_PAGE_SIZE + 1:
+        raise _bad_request()
+    if not isinstance(order, str) or order not in ALLOWED_ORDERS:
+        raise _bad_request()
+    if not _valid_domain(args[0], order):
+        raise _bad_request()
+
+
+def _valid_domain(domain: Any, order: str) -> bool:
+    """Only the three domains the provider builds: none, an id keyset, or the write_date + id keyset."""
+    if not isinstance(domain, list):
+        return False
+    if domain == []:
+        return True
+    if order == ORDER_FULL:
+        return (len(domain) == 1 and isinstance(domain[0], list) and len(domain[0]) == 3
+                and domain[0][0] == "id" and domain[0][1] == ">" and _plain_int(domain[0][2], 0))
+    if len(domain) != 5 or domain[0] != "|" or domain[2] != "&":
+        return False
+    after, equal, tie = domain[1], domain[3], domain[4]
+    return (isinstance(after, list) and len(after) == 3 and after[:2] == ["write_date", ">"]
+            and valid_odoo_datetime(after[2])
+            and isinstance(equal, list) and equal == ["write_date", "=", after[2]]
+            and isinstance(tie, list) and len(tie) == 3 and tie[:2] == ["id", ">"] and _plain_int(tie[2], 0))
 
 
 def restrict_relations(model: str, row: dict) -> dict:
@@ -114,5 +225,9 @@ def validate_approved_fields(model: str, fields: tuple[str, ...], catalog: dict[
         if info.type in FORBIDDEN_FIELD_TYPES or (info.relation in FORBIDDEN_RELATIONS):
             raise ProviderError("forbidden_field", f"Field '{name}' on {model} may not be stored.")
         expected_relation = ID_AND_NAME_ONLY.get(model, {}).get(name)
-        if expected_relation is not None and (info.type != "many2one" or info.relation != expected_relation):
-            raise ProviderError("forbidden_field", f"Field '{name}' on {model} is not the expected relation.")
+        if expected_relation is not None:
+            if info.type != "many2one" or info.relation != expected_relation:
+                raise ProviderError("forbidden_field", f"Field '{name}' on {model} is not the expected relation.")
+        elif info.type not in SCALAR_FIELD_TYPES:
+            # Every relational (or otherwise unlisted) type needs an explicit id-and-name policy first.
+            raise ProviderError("forbidden_field", f"Field '{name}' on {model} has a type that is not approved for storage.")

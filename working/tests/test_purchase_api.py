@@ -429,3 +429,127 @@ def test_the_cache_reader_fails_closed_for_a_scope_without_purchase(env):
             scope = DepartmentScope(departments)
             assert purchase_cache.purchase_rows(s, scope) == [] and purchase_cache.purchase_as_of(s, scope) is None
         assert len(purchase_cache.purchase_rows(s, DepartmentScope(frozenset({Department.PURCHASE})))) == 9
+
+
+# ---- Stage 2: primary-key detail lookup and the truncation indicator -----------------------------------------------------------
+def _limit(monkeypatch, n):
+    from app.sync import purchase_cache
+    monkeypatch.setattr(purchase_cache, "MAX_ORDERS", n)
+
+
+def test_below_the_limit_nothing_is_truncated_and_the_limit_is_reported(env):
+    for path in ("/purchases/summary", "/purchases"):
+        body = env.get(path).json()
+        assert body["truncated"] is False and body["record_limit"] == 50_000
+
+
+def test_exactly_at_the_limit_is_not_truncated(env, monkeypatch):
+    _limit(monkeypatch, 9)                                  # the seed has exactly nine orders
+    body = env.get("/purchases/summary").json()
+    assert body["truncated"] is False and body["total"] == 9 and body["record_limit"] == 9
+
+
+def test_one_over_the_limit_is_truncated_and_the_extra_row_is_never_shown(env, monkeypatch):
+    _limit(monkeypatch, 8)
+    summary = env.get("/purchases/summary").json()
+    assert summary["truncated"] is True and summary["record_limit"] == 8 and summary["total"] == 8
+    listing = env.get("/purchases?page_size=100").json()
+    assert listing["truncated"] is True and listing["record_limit"] == 8 and listing["total"] == 8
+    assert sorted(numbers(env.get("/purchases?page_size=100"))) == list(range(1, 9))     # lowest ids kept; id 9 is the probe row
+
+
+def test_a_well_below_limit_cache_gives_identical_results_to_the_unflagged_reader(env):
+    with Session(env.engine) as s:
+        from app.auth.roles import Role
+        from app.auth.scope import DepartmentScope
+        from app.sync.purchase_cache import purchase_rows, purchase_rows_flagged
+        scope = DepartmentScope.for_user(Role.ADMINISTRATOR, None)
+        rows, flag = purchase_rows_flagged(s, scope)
+        assert flag is False and [r.odoo_id for r in rows] == [r.odoo_id for r in purchase_rows(s, scope)]
+
+
+def test_the_existing_summary_and_listing_fields_are_unchanged_by_the_new_fields(env):
+    body = env.get("/purchases/summary").json()
+    for key, value in EXPECTED_SUMMARY.items():
+        assert body[key] == value
+    assert {"truncated", "record_limit", "total", "data_as_of", "link"} <= set(body)
+    assert set(env.get("/purchases").json()) == {"items", "total", "page", "page_size", "pages", "link", "truncated", "record_limit"}
+
+
+def test_options_and_status_distribution_keep_their_response_shapes(env):
+    assert set(env.get("/purchases/options").json()) == {"suppliers", "users"}
+    assert isinstance(env.get("/purchases/status-distribution").json(), list)
+
+
+def test_detail_uses_a_primary_key_lookup_and_never_loads_the_whole_cache(env, monkeypatch):
+    from app.purchases import service
+    from app.sync import purchase_cache
+
+    def boom(*a, **k):
+        raise AssertionError("the full cache was loaded")
+    for name in ("load_orders", "load_orders_flagged"):
+        monkeypatch.setattr(service, name, boom)
+    monkeypatch.setattr(purchase_cache, "purchase_rows", boom)
+    monkeypatch.setattr(service, "purchase_rows", boom)
+    monkeypatch.setattr(purchase_cache, "purchase_rows_flagged", boom)
+    monkeypatch.setattr(service, "purchase_rows_flagged", boom)
+    r = env.get("/purchases/4")
+    assert r.status_code == 200 and r.json()["id"] == 4 and r.json()["number"] == "P004"
+
+
+def test_detail_runs_one_scoped_query_with_the_id_in_the_sql(env):
+    from sqlalchemy import event
+    seen = []
+    event.listen(env.engine, "before_cursor_execute", lambda conn, cur, stmt, params, ctx, many: seen.append((stmt, params)))
+    assert env.get("/purchases/4").status_code == 200
+    odoo = [(s, p) for s, p in seen if "odoo_records" in s]
+    assert len(odoo) == 1
+    sql = odoo[0][0]
+    assert "odoo_id" in sql and "source_environment" in sql and "model IN" in sql.replace("\n", " ") and "LIMIT" in sql
+
+
+def test_detail_still_finds_an_order_beyond_the_display_limit(env, monkeypatch):
+    _limit(monkeypatch, 5)
+    assert 9 not in numbers(env.get("/purchases?page_size=100"))
+    assert env.get("/purchases/9").status_code == 200
+
+
+def test_detail_is_still_404_for_a_missing_order_and_403_for_other_departments(env):
+    assert env.get("/purchases/999").status_code == 404
+    for who in DENIED_USERS:
+        r = env.get("/purchases/4", who)
+        assert r.status_code == 403 and r.json() == {"detail": "Forbidden"}
+    assert env.get("/purchases/4", "purchase.user").status_code == 200
+
+
+@pytest.mark.parametrize("dept", ["QUALITY", "PROJECT", "MAINTENANCE", "HELPDESK"])
+def test_the_cache_functions_fail_closed_without_purchase_access(env, dept):
+    from app.auth.roles import Department, Role
+    from app.auth.scope import DepartmentScope
+    from app.sync.purchase_cache import purchase_row_by_id, purchase_rows_flagged
+    scope = DepartmentScope.for_user(Role.DEPARTMENT_USER, Department(dept))
+    with Session(env.engine) as s:
+        assert purchase_row_by_id(s, scope, 4) is None
+        assert purchase_rows_flagged(s, scope) == ([], False)
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, False, "4", 4.0, None, 2**40])
+def test_the_primary_key_lookup_refuses_anything_but_a_positive_integer_id(env, bad):
+    from app.auth.roles import Role
+    from app.auth.scope import DepartmentScope
+    from app.sync.purchase_cache import purchase_row_by_id
+    with Session(env.engine) as s:
+        assert purchase_row_by_id(s, DepartmentScope.for_user(Role.ADMINISTRATOR, None), bad) is None
+
+
+def test_truncated_reads_write_nothing(env, monkeypatch):
+    _limit(monkeypatch, 3)
+
+    def cache():
+        with Session(env.engine) as s:
+            return repr([(r.id, r.odoo_id, json.dumps(r.data, sort_keys=True), str(r.last_synced_at)) for r in s.scalars(select(OdooRecord).order_by(OdooRecord.id))])
+    before = cache()
+    for p in ("/purchases/summary", "/purchases", "/purchases/4"):
+        assert env.get(p).status_code == 200
+    assert cache() == before
+    assert not [r for r in env.audit() if r.event_type == "access_denied"]

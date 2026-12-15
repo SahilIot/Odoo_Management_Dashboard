@@ -300,3 +300,39 @@ def test_real_backend_database_outage_is_a_safe_503():
     with pytest.raises(errors.ServiceUnavailable) as e:
         api.login("admin.one", "Admin-Password-Correct-1")
     assert "hunter2" not in e.value.message and "secret-db" not in e.value.message
+
+
+# ---- Stage 3: purchase sync status -----------------------------------------------------------------------------------------------
+SYNC_JSON = {"state": "failed", "stale_after_seconds": 3600,
+             "latest_attempt": {"status": "failed", "mode": "full", "started_at": "2026-12-15T08:00:00Z",
+                                "finished_at": "2026-12-15T08:05:00Z", "records_seen": 40, "error_code": "database_error"},
+             "last_success": {"mode": "full", "started_at": "2026-12-14T10:10:00Z", "finished_at": "2026-12-14T10:15:00Z",
+                              "records_seen": 20308}}
+
+
+def test_get_purchase_sync_status_is_one_get_and_is_parsed():
+    client, seen = signed_in(lambda request: httpx.Response(200, json=SYNC_JSON))
+    status = client.get_purchase_sync_status()
+    sent = [r for r in seen if r.url.path != "/auth/login"]
+    assert [(r.method, r.url.path) for r in sent] == [("GET", "/purchases/sync-status")] and not sent[0].url.params
+    assert status.state == "failed" and status.latest_attempt.error_code == "database_error" and status.last_success.records_seen == 20308
+
+
+def test_get_purchase_sync_status_rejects_a_malformed_body_and_maps_errors():
+    client, _ = signed_in(lambda request: httpx.Response(200, json={"state": "exploded"}))
+    with pytest.raises(errors.UnexpectedResponse):
+        client.get_purchase_sync_status()
+    client, _ = signed_in(lambda request: httpx.Response(403, json={"detail": "Forbidden"}))
+    with pytest.raises(errors.PermissionDenied):
+        client.get_purchase_sync_status()
+    client, _ = signed_in(lambda request: httpx.Response(401, json={"detail": "x"}))
+    with pytest.raises(errors.SessionExpired):
+        client.get_purchase_sync_status()
+
+
+def test_real_backend_purchase_sync_status_for_a_purchase_user_with_no_history(backend, creds):
+    api = real(backend)
+    api.login(*creds["purchase"])
+    status = api.get_purchase_sync_status()
+    assert status.state == "never_synced" and status.latest_attempt is None and status.last_success is None
+    assert status.stale_after_seconds == 3600

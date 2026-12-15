@@ -14,13 +14,16 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import deny, get_now, get_principal, get_session
-from app.auth.roles import Department
+from app.api.deps import get_now, get_session
+from app.api.purchase_access import require_purchase_access
+from app.api.purchase_intelligence import router as intelligence_router
 from app.auth.service import Principal
-from app.purchases import rules, service
+from app.purchases import service
+from app.purchases.cache import OrderCache, get_order_cache
 from app.purchases.links import LINK_NOT_CONFIGURED
 
 router = APIRouter(prefix="/purchases", tags=["purchases"])
+router.include_router(intelligence_router)     # /purchases/intelligence/... (cached, read-only analytics)
 _NO_STORE = {"Cache-Control": "no-store"}
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 25
@@ -64,6 +67,8 @@ class OrderPage(BaseModel):
     page_size: int
     pages: int
     link: LinkInfo
+    truncated: bool = False
+    record_limit: int = 0
 
 
 class CurrencyTotal(BaseModel):
@@ -86,6 +91,34 @@ class SummaryOut(BaseModel):
     confirmed_value_by_currency: list[CurrencyTotal]
     data_as_of: str | None
     link: LinkInfo
+    truncated: bool = False
+    record_limit: int = 0
+
+
+SyncState = Literal["never_synced", "running", "success", "partial", "failed", "interrupted"]
+
+
+class SyncAttempt(BaseModel):
+    status: str
+    mode: str | None
+    started_at: str | None
+    finished_at: str | None
+    records_seen: int
+    error_code: str | None
+
+
+class SyncSuccess(BaseModel):
+    mode: str | None
+    started_at: str | None
+    finished_at: str | None
+    records_seen: int
+
+
+class SyncStatusOut(BaseModel):
+    state: SyncState
+    latest_attempt: SyncAttempt | None
+    last_success: SyncSuccess | None
+    stale_after_seconds: int
 
 
 class StatusCount(BaseModel):
@@ -99,13 +132,6 @@ class StatusCount(BaseModel):
 class OptionsOut(BaseModel):
     suppliers: list[Ref]
     users: list[Ref]
-
-
-def require_purchase_access(principal: Principal = Depends(get_principal), session: Session = Depends(get_session),
-                            now: datetime = Depends(get_now)) -> Principal:
-    if not principal.scope.allows(Department.PURCHASE):
-        raise deny(session, principal, now, "department_scope", department=Department.PURCHASE.value)
-    return principal
 
 
 def _link(request: Request) -> LinkInfo:
@@ -123,24 +149,36 @@ def _iso(value: datetime | None) -> str | None:
 
 @router.get("/summary", response_model=SummaryOut)
 def summary(request: Request, response: Response, principal: Principal = Depends(require_purchase_access),
-            session: Session = Depends(get_session)) -> SummaryOut:
+            session: Session = Depends(get_session), now: datetime = Depends(get_now),
+            cache: OrderCache = Depends(get_order_cache)) -> SummaryOut:
     response.headers.update(_NO_STORE)
-    data = service.summarize(service.load_orders(session, principal.scope))
-    return SummaryOut(**data, data_as_of=_iso(service.data_as_of(session, principal.scope)), link=_link(request))
+    snap = cache.get(session, principal.scope, now)
+    return SummaryOut(**service.summarize(snap.orders), data_as_of=_iso(snap.as_of), link=_link(request),
+                      truncated=snap.truncated, record_limit=service.record_limit())
+
+
+@router.get("/sync-status", response_model=SyncStatusOut)
+def sync_status(response: Response, principal: Principal = Depends(require_purchase_access),
+                session: Session = Depends(get_session), now: datetime = Depends(get_now)) -> SyncStatusOut:
+    """How the last synchronisation went. Reads ``sync_runs`` only; error messages are never returned."""
+    response.headers.update(_NO_STORE)
+    return SyncStatusOut(**service.sync_status(session, principal.scope, now))
 
 
 @router.get("/status-distribution", response_model=list[StatusCount])
 def status_distribution(response: Response, principal: Principal = Depends(require_purchase_access),
-                        session: Session = Depends(get_session)) -> list[dict]:
+                        session: Session = Depends(get_session), now: datetime = Depends(get_now),
+                        cache: OrderCache = Depends(get_order_cache)) -> list[dict]:
     response.headers.update(_NO_STORE)
-    return service.status_distribution(service.load_orders(session, principal.scope))
+    return service.status_distribution(cache.get(session, principal.scope, now).orders)
 
 
 @router.get("/options", response_model=OptionsOut)
 def filter_options(response: Response, principal: Principal = Depends(require_purchase_access),
-                   session: Session = Depends(get_session)) -> dict:
+                   session: Session = Depends(get_session), now: datetime = Depends(get_now),
+                   cache: OrderCache = Depends(get_order_cache)) -> dict:
     response.headers.update(_NO_STORE)
-    return service.options(service.load_orders(session, principal.scope))
+    return service.options(cache.get(session, principal.scope, now).orders)
 
 
 @router.get("", response_model=OrderPage)
@@ -152,24 +190,28 @@ def list_orders(request: Request, response: Response,
                 date_field: Literal["order", "expected"] = "order",
                 date_from: date | None = None, date_to: date | None = None,
                 page: int = Query(1, ge=1, le=100_000), page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
-                principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session)) -> OrderPage:
+                principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session),
+                now: datetime = Depends(get_now), cache: OrderCache = Depends(get_order_cache)) -> OrderPage:
     response.headers.update(_NO_STORE)
     if date_from and date_to and date_from > date_to:
         raise HTTPException(status_code=422, detail="date_from must not be after date_to.")
     text = search.strip() if search else None
     filters = service.Filters(search=text or None, status=status, group=group, supplier_id=supplier_id, user_id=user_id,
                               unassigned=unassigned, date_field=date_field, date_from=date_from, date_to=date_to)
-    items, total = service.list_orders(service.load_orders(session, principal.scope), filters, page=page, page_size=page_size)
+    snap = cache.get(session, principal.scope, now)
+    truncated = snap.truncated
+    items, total = service.list_orders(snap.orders, filters, page=page, page_size=page_size)
     base = _base(request)
     return OrderPage(items=[OrderOut(**service.order_out(o, base)) for o in items], total=total, page=page,
-                     page_size=page_size, pages=-(-total // page_size), link=_link(request))
+                     page_size=page_size, pages=-(-total // page_size), link=_link(request), truncated=truncated,
+                     record_limit=service.record_limit())
 
 
 @router.get("/{order_id}", response_model=OrderOut)
 def get_order(request: Request, response: Response, order_id: int = Path(ge=1, le=2_147_483_647),
               principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session)) -> OrderOut:
     response.headers.update(_NO_STORE)
-    for order in service.load_orders(session, principal.scope):
-        if order.id == order_id:
-            return OrderOut(**service.order_out(order, _base(request)))
-    raise HTTPException(status_code=404, detail="Not found")
+    order = service.load_order(session, principal.scope, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return OrderOut(**service.order_out(order, _base(request)))

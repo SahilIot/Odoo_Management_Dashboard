@@ -17,7 +17,8 @@ from PySide6.QtWidgets import QPushButton
 
 from desktop.api import errors
 from desktop.api.client import ApiClient
-from desktop.api.purchase_models import LINK_UNAVAILABLE_TEXT, parse_listing, parse_options, parse_summary, validate_record_link
+from desktop.api.purchase_models import (LINK_UNAVAILABLE_TEXT, parse_listing, parse_options, parse_summary, parse_sync_status,
+                                         validate_record_link)
 from desktop.ui import purchase_page
 from desktop.ui.purchase_page import (ANY_DATE, EMPTY_FILTERED, EMPTY_NO_DATA, HEADERS, LINK_COLUMN, LINK_LABEL, NO_LINK_BASE_TEXT,
                                       PurchaseDashboardPage, format_amount, format_when)
@@ -58,11 +59,27 @@ OPTIONS = {"suppliers": [{"id": 10, "name": "Alpha Ltd"}, {"id": 11, "name": "Be
 ITEMS = [api_row(4, "P004", amount="1000.10", currency=("EUR", 1)), api_row(5, "P005", user=None), api_row(2, "P002", "sent", "RFQ Sent", "draft")]
 
 
+SYNC_OK = {"state": "success", "stale_after_seconds": 3600,
+           "latest_attempt": {"status": "success", "mode": "full", "started_at": "2026-12-14T10:10:00Z",
+                              "finished_at": "2026-12-14T10:15:00Z", "records_seen": 20308, "error_code": None},
+           "last_success": {"mode": "full", "started_at": "2026-12-14T10:10:00Z", "finished_at": "2026-12-14T10:15:00Z",
+                            "records_seen": 20308}}
+
+
+def sync_status(state, *, success=True, code=None):
+    attempt = {"status": "running" if state == "interrupted" else state, "mode": "full", "started_at": "2026-12-15T08:00:00Z",
+               "finished_at": None if state in ("running", "interrupted") else "2026-12-15T08:05:00Z", "records_seen": 5,
+               "error_code": code}
+    return {"state": state, "stale_after_seconds": 3600, "latest_attempt": None if state == "never_synced" else attempt,
+            "last_success": SYNC_OK["last_success"] if success else None}
+
+
 class Fake:
     """A mocked backend: canned JSON per path, every purchase request recorded."""
 
     def __init__(self, **responses):
-        self.responses = {"/purchases/summary": SUMMARY, "/purchases/options": OPTIONS, "/purchases": listing(ITEMS)}
+        self.responses = {"/purchases/summary": SUMMARY, "/purchases/options": OPTIONS, "/purchases": listing(ITEMS),
+                          "/purchases/sync-status": SYNC_OK}
         self.responses.update(responses)
         self.requests = []
         self.methods = []
@@ -495,11 +512,11 @@ def test_the_page_only_ever_sends_get_requests_to_purchase_endpoints(qtbot, make
     page = load(qtbot, make_page())
     page.search_edit.setText("P")
     page.apply_button.click()
-    qtbot.waitUntil(lambda: page.progress.isHidden() and len(page.fake.requests) == 4, timeout=8000)
+    qtbot.waitUntil(lambda: page.progress.isHidden() and len(page.fake.requests) == 5, timeout=8000)
     page.refresh_button.click()
-    qtbot.waitUntil(lambda: page.progress.isHidden() and len(page.fake.requests) == 7, timeout=8000)
+    qtbot.waitUntil(lambda: page.progress.isHidden() and len(page.fake.requests) == 9, timeout=8000)
     assert set(page.fake.methods) == {"GET"}
-    assert {p for p, _ in page.fake.requests} == {"/purchases/summary", "/purchases/options", "/purchases"}
+    assert {p for p, _ in page.fake.requests} == {"/purchases/summary", "/purchases/options", "/purchases", "/purchases/sync-status"}
 
 
 def test_the_page_has_no_edit_or_write_controls(qtbot, make_page):
@@ -531,8 +548,10 @@ def test_no_odoo_address_is_hard_coded_in_the_desktop_package():
 # ---- navigation and the real backend --------------------------------------------------------------------------------------
 def test_the_purchase_section_shows_the_real_page_for_management_and_purchase_users(qtbot, make_controller, backend, creds):
     w = sign_in(qtbot, make_controller(backend.client), creds["management"])
-    page = select(w, "Purchase")
-    assert isinstance(page, PurchaseDashboardPage)
+    workspace = select(w, "Purchase")
+    assert isinstance(workspace.orders_page, PurchaseDashboardPage)
+    workspace.tabs.setCurrentWidget(workspace.orders_page)
+    page = workspace.orders_page
     qtbot.waitUntil(lambda: page.loaded and page.progress.isHidden(), timeout=8000)
     assert page.table.rowCount() == 2 and {cell(page, r, 0) for r in range(2)} == {"PURCHASE-1", "PURCHASE-2"}
     assert [type(select(w, t)).__name__ for t in ("Project", "Quality")] == ["PendingPage", "PendingPage"]
@@ -541,7 +560,9 @@ def test_the_purchase_section_shows_the_real_page_for_management_and_purchase_us
 def test_a_purchase_department_user_gets_the_page_and_other_departments_do_not_see_the_section(qtbot, make_controller, backend, creds):
     w = sign_in(qtbot, make_controller(backend.client), creds["purchase"])
     assert w.section_titles() == ["Dashboard", "Purchase"]
-    page = select(w, "Purchase")
+    workspace = select(w, "Purchase")
+    workspace.tabs.setCurrentWidget(workspace.orders_page)
+    page = workspace.orders_page
     qtbot.waitUntil(lambda: page.loaded and page.progress.isHidden(), timeout=8000)
     assert page.card_values["total"].text() == "2"
 
@@ -585,3 +606,223 @@ def test_end_to_end_links_from_the_real_backend_point_at_the_right_records(qtbot
         assert len(opened) == 9
     finally:
         env.engine.dispose()
+
+
+# ---- Stage 2: truncation indicator ------------------------------------------------------------------------------------------
+WARNING = "Showing the first 50,000 orders only. Totals are incomplete."
+
+
+def test_older_responses_without_the_new_fields_still_parse_as_not_truncated():
+    assert "truncated" not in SUMMARY and "truncated" not in listing(ITEMS)
+    s, p = parse_summary(SUMMARY), parse_listing(listing(ITEMS))
+    assert (s.truncated, s.record_limit, p.truncated, p.record_limit) == (False, 0, False, 0)
+
+
+def test_new_fields_are_parsed():
+    s = parse_summary({**SUMMARY, "truncated": True, "record_limit": 50000})
+    p = parse_listing({**listing(ITEMS), "truncated": True, "record_limit": 50000})
+    assert (s.truncated, s.record_limit, p.truncated, p.record_limit) == (True, 50000, True, 50000)
+    assert parse_summary({**SUMMARY, "truncated": False, "record_limit": 50000}).truncated is False
+
+
+@pytest.mark.parametrize("extra", [{"truncated": "yes"}, {"truncated": 1}, {"truncated": []}, {"record_limit": "50000"}, {"record_limit": True},
+                                   {"record_limit": -1}, {"record_limit": 1.5}])
+def test_wrongly_typed_new_fields_are_an_unexpected_response(extra):
+    with pytest.raises(errors.UnexpectedResponse):
+        parse_summary({**SUMMARY, **extra})
+    with pytest.raises(errors.UnexpectedResponse):
+        parse_listing({**listing(ITEMS), **extra})
+
+
+def test_no_warning_when_the_result_is_not_truncated(qtbot, make_page):
+    page = load(qtbot, make_page())
+    assert page.truncation_warning.isHidden() and page.truncation_warning.text() == ""
+
+
+def test_no_warning_for_an_explicit_false(qtbot, make_page):
+    fake = Fake(**{"/purchases/summary": {**SUMMARY, "truncated": False, "record_limit": 50000},
+                   "/purchases": {**listing(ITEMS), "truncated": False, "record_limit": 50000}})
+    assert load(qtbot, make_page(fake)).truncation_warning.isHidden()
+
+
+def test_the_warning_shows_the_exact_text_when_truncated(qtbot, make_page):
+    fake = Fake(**{"/purchases/summary": {**SUMMARY, "truncated": True, "record_limit": 50000},
+                   "/purchases": {**listing(ITEMS), "truncated": True, "record_limit": 50000}})
+    page = load(qtbot, make_page(fake))
+    assert not page.truncation_warning.isHidden() and page.truncation_warning.text() == WARNING
+    assert page.truncation_warning.text() in all_text(page)
+
+
+def test_the_warning_uses_the_limit_the_backend_reports(qtbot, make_page):
+    fake = Fake(**{"/purchases/summary": {**SUMMARY, "truncated": True, "record_limit": 1234}})
+    assert load(qtbot, make_page(fake)).truncation_warning.text() == "Showing the first 1,234 orders only. Totals are incomplete."
+
+
+def test_a_truncated_flag_without_a_limit_still_warns_without_a_number(qtbot, make_page):
+    page = load(qtbot, make_page(Fake(**{"/purchases/summary": {**SUMMARY, "truncated": True}})))
+    assert not page.truncation_warning.isHidden() and "Totals are incomplete" in page.truncation_warning.text()
+
+
+def test_the_warning_disappears_when_a_refresh_is_no_longer_truncated(qtbot, make_page):
+    fake = Fake(**{"/purchases/summary": {**SUMMARY, "truncated": True, "record_limit": 50000}})
+    page = load(qtbot, make_page(fake))
+    assert not page.truncation_warning.isHidden()
+    fake.responses["/purchases/summary"] = SUMMARY
+    fake.responses["/purchases"] = listing(ITEMS)
+    page.reload_all()
+    qtbot.waitUntil(lambda: page.truncation_warning.isHidden() and page.progress.isHidden(), timeout=8000)
+
+
+def test_existing_cards_and_table_are_unaffected_by_truncation(qtbot, make_page):
+    fake = Fake(**{"/purchases/summary": {**SUMMARY, "truncated": True, "record_limit": 50000}})
+    page = load(qtbot, make_page(fake))
+    assert page.card_values["total"].text() == "9" and page.table.rowCount() == 3 and page.freshness.text().startswith("Data synchronised")
+
+
+# ---- Stage 3: last synchronisation status ------------------------------------------------------------------------------------
+def test_parse_sync_status_accepts_every_state():
+    for state in ("success", "partial", "failed", "running", "interrupted", "never_synced"):
+        parsed = parse_sync_status(sync_status(state))
+        assert parsed.state == state and parsed.stale_after_seconds == 3600
+    ok = parse_sync_status(SYNC_OK)
+    assert ok.latest_attempt.records_seen == 20308 and ok.last_success.finished_at == "2026-12-14T10:15:00Z"
+    assert parse_sync_status(sync_status("never_synced", success=False)).latest_attempt is None
+    assert parse_sync_status(sync_status("failed", success=False)).last_success is None
+
+
+@pytest.mark.parametrize("bad", [
+    None, [], "success", {}, {**SYNC_OK, "state": "exploded"}, {**SYNC_OK, "state": None}, {**SYNC_OK, "state": 1},
+    {**SYNC_OK, "stale_after_seconds": "3600"}, {**SYNC_OK, "stale_after_seconds": True}, {**SYNC_OK, "stale_after_seconds": -1},
+    {k: v for k, v in SYNC_OK.items() if k != "stale_after_seconds"}, {**SYNC_OK, "latest_attempt": "x"},
+    {**SYNC_OK, "latest_attempt": {**SYNC_OK["latest_attempt"], "records_seen": -1}},
+    {**SYNC_OK, "latest_attempt": {**SYNC_OK["latest_attempt"], "records_seen": True}},
+    {**SYNC_OK, "latest_attempt": {**SYNC_OK["latest_attempt"], "error_code": 5}},
+    {**SYNC_OK, "latest_attempt": {k: v for k, v in SYNC_OK["latest_attempt"].items() if k != "status"}},
+    {**SYNC_OK, "last_success": {**SYNC_OK["last_success"], "started_at": 7}},
+    {**SYNC_OK, "last_success": {**SYNC_OK["last_success"], "mode": "x" * 65}},
+    {**SYNC_OK, "state": "never_synced"},                       # never_synced cannot come with an attempt
+    {**SYNC_OK, "latest_attempt": None},                         # any other state needs an attempt
+])
+def test_parse_sync_status_rejects_malformed_payloads(bad):
+    with pytest.raises(errors.UnexpectedResponse):
+        parse_sync_status(bad)
+
+
+def test_a_successful_sync_shows_the_last_success_time_and_no_warning(qtbot, make_page):
+    page = load(qtbot, make_page())
+    assert page.sync_warning.isHidden() and page.sync_warning.text() == ""
+    assert page.last_sync.text().startswith("Last successful synchronisation: 2026-12-14 ")
+    assert page.last_sync.text() in all_text(page)
+
+
+@pytest.mark.parametrize("state,code,fragment", [
+    ("failed", "database_error", "last synchronisation failed"),
+    ("partial", None, "incomplete"),
+    ("interrupted", None, "did not finish"),
+    ("running", None, "in progress"),
+])
+def test_a_problem_state_shows_the_warning_and_keeps_the_last_success(qtbot, make_page, state, code, fragment):
+    page = load(qtbot, make_page(Fake(**{"/purchases/sync-status": sync_status(state, code=code)})))
+    assert not page.sync_warning.isHidden() and fragment in page.sync_warning.text()
+    assert page.sync_warning.text() in all_text(page)
+    assert page.last_sync.text().startswith("Last successful synchronisation: ")
+    assert page.table.rowCount() == 3 and page.card_values["total"].text() == "9"       # the rest of the page is unaffected
+    if code:
+        assert code not in page.sync_warning.text()                                      # the raw code is never shown
+
+
+def test_never_synced_shows_a_warning_and_no_success_time(qtbot, make_page):
+    page = load(qtbot, make_page(Fake(**{"/purchases/sync-status": sync_status("never_synced", success=False)})))
+    assert "No synchronisation has been recorded" in page.sync_warning.text() and not page.sync_warning.isHidden()
+    assert page.last_sync.text() == "No successful synchronisation recorded."
+
+
+@pytest.mark.parametrize("state", ["failed", "interrupted"])
+def test_failed_and_interrupted_say_the_data_is_from_the_last_success_when_there_is_one(qtbot, make_page, state):
+    page = load(qtbot, make_page(Fake(**{"/purchases/sync-status": sync_status(state, success=True, code="timeout" if state == "failed" else None)})))
+    text = page.sync_warning.text()
+    assert not page.sync_warning.isHidden() and "from the last successful synchronisation" in text
+    assert "no successful synchronisation is available" not in text
+    assert page.last_sync.text().startswith("Last successful synchronisation: ")
+
+
+@pytest.mark.parametrize("state", ["failed", "interrupted"])
+def test_failed_and_interrupted_say_plainly_when_no_success_exists(qtbot, make_page, state):
+    page = load(qtbot, make_page(Fake(**{"/purchases/sync-status": sync_status(state, success=False, code="timeout" if state == "failed" else None)})))
+    text = page.sync_warning.text()
+    assert not page.sync_warning.isHidden() and "no successful synchronisation is available" in text
+    assert "from the last successful synchronisation" not in text
+    assert page.last_sync.text() == "No successful synchronisation recorded."
+    assert page.table.rowCount() == 3                                                    # the rest of the page still loads
+
+
+def test_the_warning_text_is_chosen_by_the_pure_helper():
+    from desktop.ui.purchase_page import sync_warning_text
+    assert sync_warning_text("failed", True) != sync_warning_text("failed", False)
+    assert sync_warning_text("interrupted", True) != sync_warning_text("interrupted", False)
+    assert sync_warning_text("success", True) is None and sync_warning_text("success", False) is None
+    assert sync_warning_text("exploded", True) is None
+    assert sync_warning_text("partial", True) == sync_warning_text("partial", False)
+
+
+def test_the_warning_updates_when_the_last_success_appears_between_refreshes(qtbot, make_page):
+    fake = Fake(**{"/purchases/sync-status": sync_status("failed", success=False, code="timeout")})
+    page = load(qtbot, make_page(fake))
+    assert "no successful synchronisation is available" in page.sync_warning.text()
+    fake.responses["/purchases/sync-status"] = sync_status("failed", success=True, code="timeout")
+    page.reload_all()
+    qtbot.waitUntil(lambda: "from the last successful synchronisation" in page.sync_warning.text() and page.progress.isHidden(), timeout=8000)
+
+
+@pytest.mark.parametrize("broken", [500, 503, 403, 404, {"state": "exploded"}, {"nope": 1}, "text"])
+def test_a_failing_status_endpoint_does_not_break_the_page(qtbot, make_page, broken):
+    page = load(qtbot, make_page(Fake(**{"/purchases/sync-status": broken})))
+    assert page.table.rowCount() == 3 and page.card_values["total"].text() == "9"
+    assert page.freshness.text().startswith("Data synchronised") and not page.status.text().startswith("Error")
+    assert page.sync_warning.isHidden() and page.last_sync.text() == ""
+
+
+def test_a_missing_status_route_on_an_older_server_does_not_break_the_page(qtbot, make_page):
+    fake = Fake()
+    del fake.responses["/purchases/sync-status"]                                          # the fake raises for an unknown path
+    page = load(qtbot, make_page(fake))
+    assert page.table.rowCount() == 3 and page.sync_warning.isHidden() and page.last_sync.text() == ""
+
+
+def test_an_expired_session_on_the_status_call_still_signals_expiry(qtbot, make_page):
+    page = make_page(Fake(**{"/purchases/sync-status": 401}))
+    with qtbot.waitSignal(page.session_expired, timeout=8000):
+        page.ensure_loaded()
+
+
+def test_the_warning_clears_when_a_refresh_succeeds(qtbot, make_page):
+    fake = Fake(**{"/purchases/sync-status": sync_status("failed", code="timeout")})
+    page = load(qtbot, make_page(fake))
+    assert not page.sync_warning.isHidden()
+    fake.responses["/purchases/sync-status"] = SYNC_OK
+    page.reload_all()
+    qtbot.waitUntil(lambda: page.sync_warning.isHidden() and page.progress.isHidden(), timeout=8000)
+    assert page.last_sync.text().startswith("Last successful synchronisation:")
+
+
+def test_a_failing_status_refresh_clears_a_stale_warning_without_breaking_the_page(qtbot, make_page):
+    fake = Fake(**{"/purchases/sync-status": sync_status("failed")})
+    page = load(qtbot, make_page(fake))
+    fake.responses["/purchases/sync-status"] = 500
+    page.reload_all()
+    qtbot.waitUntil(lambda: page.sync_warning.isHidden() and page.progress.isHidden(), timeout=8000)
+    assert page.table.rowCount() == 3 and page.last_sync.text() == ""
+
+
+def test_the_status_labels_render_plain_text_only(qtbot, make_page):
+    page = load(qtbot, make_page())
+    assert page.sync_warning.textFormat() == Qt.PlainText and page.last_sync.textFormat() == Qt.PlainText
+
+
+def test_a_list_only_page_change_does_not_refetch_the_status(qtbot, make_page):
+    page = load(qtbot, make_page())
+    before = [p for p, _ in page.fake.requests].count("/purchases/sync-status")
+    page.search_edit.setText("P")
+    page.apply_button.click()
+    qtbot.waitUntil(lambda: page.progress.isHidden() and len(page.fake.list_params()) == 2, timeout=8000)
+    assert [p for p, _ in page.fake.requests].count("/purchases/sync-status") == before == 1

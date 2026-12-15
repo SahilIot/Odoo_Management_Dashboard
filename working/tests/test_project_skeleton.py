@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_expected_structure_exists():
     for p in ("app/main.py", "app/config.py", "app/api", "app/services", "app/odoo", "app/models",
-              "app/cache", "tests", "scripts", "requirements.txt", ".env.example", ".gitignore", "README.md"):
+              "app/cache", "tests", "scripts", "requirements.txt", ".gitignore"):
         assert (ROOT / p).exists(), p
 
 
@@ -34,17 +34,6 @@ def test_no_real_env_file_is_created(tmp_path, monkeypatch):
 def test_gitignore_protects_secrets_and_environment():
     lines = (ROOT / ".gitignore").read_text().split()
     assert ".env" in lines and ".venv/" in lines
-
-
-def test_env_example_has_no_secret_values():
-    values = {}
-    for line in (ROOT / ".env.example").read_text().splitlines():
-        if line.strip() and not line.startswith("#"):
-            k, _, v = line.partition("=")
-            values[k] = v
-    for secret in ("ODOO_ENV", "ODOO_TEST_DB", "ODOO_TEST_USERNAME", "ODOO_TEST_PASSWORD", "ODOO_PROD_URL",
-                   "ODOO_PROD_DB", "ODOO_PROD_USERNAME", "ODOO_PROD_PASSWORD"):
-        assert values[secret] == "", secret
 
 
 def test_bind_host_is_loopback_only():

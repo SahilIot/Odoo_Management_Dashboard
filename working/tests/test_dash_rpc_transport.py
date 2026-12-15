@@ -149,7 +149,7 @@ def test_default_transport_is_the_verifying_https_one():
 def test_provider_over_the_real_transport_class_issues_only_reads():
     t, log = make(result=[])
     p = OdooReadOnlyProvider(t)
-    p.fetch_page("project.task", ("name",))
+    p.fetch_page("purchase.order", ("name",))
     assert {e[2] for e in log if e[0] == "execute_kw"} == {"search_read"}
 
 

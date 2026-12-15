@@ -9,6 +9,7 @@ beginning on the next run; Odoo date strings are assumed to be 'YYYY-MM-DD HH:MM
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Mapping
@@ -18,6 +19,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core import log as safe_log
 from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL,
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
 from app.sync.approved_fields import ALLOWED_MODELS, APPROVED_FIELDS
@@ -117,7 +119,9 @@ class SyncService:
             state = s.get(SyncState, (SOURCE_TEST, model))
             wm = (state.watermark_write_date, state.watermark_id or 0) if state and state.watermark_write_date else None
         mode = MODE_INCREMENTAL if (wm and not force_full) else MODE_FULL
+        t0 = time.perf_counter()
         run_id = self._start_run(model, mode)
+        safe_log.log_event("sync", 20, "sync_started", model=model, mode=mode, run_id=run_id)
         counts = {"pages_fetched": 0, "records_seen": 0, "records_inserted": 0, "records_updated": 0}
         try:
             fields = tuple(self._approved.get(model, ()))
@@ -130,16 +134,26 @@ class SyncService:
                 mode, wm = MODE_FULL, None  # no reliable modification timestamp: fall back to a full pass
             status = self._run_pages(run_id, model, fields, mode, wm, counts, catalog)
             self._finish_run(run_id, model, status, counts)
+            safe_log.log_event("sync", 20 if status == STATUS_SUCCESS else 30, "sync_finished", model=model, mode=mode,
+                               run_id=run_id, status=status, pages=counts["pages_fetched"], seen=counts["records_seen"],
+                               inserted=counts["records_inserted"], updated=counts["records_updated"],
+                               duration_ms=safe_log.elapsed_ms(t0))
             return SyncResult(run_id, model, mode, status, **counts)
         except ProviderError as exc:
-            return self._fail(run_id, model, mode, counts, exc.code, exc.message)
-        except SQLAlchemyError:
-            return self._fail(run_id, model, mode, counts, "database_error", "A database error occurred.")
+            return self._fail(run_id, model, mode, counts, exc.code, exc.message, t0)
+        except SQLAlchemyError as exc:
+            return self._fail(run_id, model, mode, counts, "database_error", "A database error occurred.", t0,
+                              safe_log.exception_type(exc))
         except Exception as exc:  # message deliberately omits exception text (could hold secrets)
-            return self._fail(run_id, model, mode, counts, "internal_error", f"Unexpected {type(exc).__name__}.")
+            return self._fail(run_id, model, mode, counts, "internal_error", f"Unexpected {type(exc).__name__}.", t0,
+                              safe_log.exception_type(exc))
 
-    def _fail(self, run_id, model, mode, counts, code, message) -> SyncResult:
+    def _fail(self, run_id, model, mode, counts, code, message, t0=None, error_type=None) -> SyncResult:
         self._finish_run(run_id, model, STATUS_FAILED, counts, code, message)
+        safe_log.log_event("sync", 40, "sync_failed", model=model, mode=mode, run_id=run_id, error_code=code,
+                           error_type=error_type, pages=counts["pages_fetched"], seen=counts["records_seen"],
+                           inserted=counts["records_inserted"], updated=counts["records_updated"],
+                           duration_ms=safe_log.elapsed_ms(t0) if t0 is not None else None)
         return SyncResult(run_id, model, mode, STATUS_FAILED, **counts, error_code=code)
 
     def _store_catalog(self, model: str, catalog) -> None:

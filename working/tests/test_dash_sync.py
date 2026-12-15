@@ -256,8 +256,9 @@ def test_end_to_end_with_the_real_read_only_client_and_a_recording_transport(env
             after = args[0][0][2] if args[0] else 0
             return [{"id": i, "name": f"n{i}", "write_date": f"2026-12-01 00:00:0{i}"} for i in range(after + 1, 5)][: kwargs["limit"]]
 
-    svc = SyncService(env[1], OdooReadOnlyProvider(Transport()), approved_fields={MODEL: ("name",)}, clock=env[3], page_size=2)
-    res = svc.sync_model(MODEL)
+    model = "purchase.order"   # the only model with an approved field list at the provider
+    svc = SyncService(env[1], OdooReadOnlyProvider(Transport()), approved_fields={model: ("name",)}, clock=env[3], page_size=2)
+    res = svc.sync_model(model)
     assert res.status == "success" and res.records_seen == 4
     assert {c[1] for c in calls} == {"fields_get", "search_read"}
-    assert all(c[0] == MODEL and c[2].get("fields", ["x"]) for c in calls)
+    assert all(c[0] == model and c[2].get("fields", ["x"]) for c in calls)

@@ -56,7 +56,7 @@ def test_discover_and_fetch_only_issue_read_methods():
     p = OdooReadOnlyProvider(rec)
     for model in ALLOWED_MODELS:
         p.discover_fields(model)
-        p.fetch_page(model, ("name",))
+    p.fetch_page("purchase.order", ("name",))   # the only model with an approved field list
     assert {c[1] for c in rec.calls} == {"fields_get", "search_read"}
     assert all(c[0] in ALLOWED_MODELS for c in rec.calls)
 
@@ -75,24 +75,24 @@ def test_fetch_requires_explicit_fields_and_a_sane_limit():
 def test_pagination_requests_one_extra_row_to_know_if_more_exist():
     rows = [{"id": i, "name": "x"} for i in range(1, 6)]
     rec = Recorder(lambda *a: rows)
-    page = OdooReadOnlyProvider(rec).fetch_page("project.task", ("name",), limit=4)
+    page = OdooReadOnlyProvider(rec).fetch_page("purchase.order", ("name",), limit=4)
     assert rec.calls[0][3]["limit"] == 5 and len(page.records) == 4 and page.has_more
     rec2 = Recorder(lambda *a: rows[:3])
-    page2 = OdooReadOnlyProvider(rec2).fetch_page("project.task", ("name",), limit=4)
+    page2 = OdooReadOnlyProvider(rec2).fetch_page("purchase.order", ("name",), limit=4)
     assert len(page2.records) == 3 and not page2.has_more
 
 
 def test_full_mode_uses_an_id_keyset_and_explicit_fields():
     rec = Recorder()
-    OdooReadOnlyProvider(rec).fetch_page("project.task", ("name", "stage_id"), after_id=40, limit=10)
+    OdooReadOnlyProvider(rec).fetch_page("purchase.order", ("name", "state"), after_id=40, limit=10)
     _, method, args, kw = rec.calls[0]
     assert method == "search_read" and args == [[["id", ">", 40]]] and kw["order"] == "id asc"
-    assert kw["fields"] == ["name", "stage_id", "id"]
+    assert kw["fields"] == ["name", "state", "id"]
 
 
 def test_incremental_mode_uses_a_composite_write_date_keyset():
     rec = Recorder()
-    OdooReadOnlyProvider(rec).fetch_page("project.task", ("name",), after_id=7, after_write_date="2026-01-01 00:00:00",
+    OdooReadOnlyProvider(rec).fetch_page("purchase.order", ("name",), after_id=7, after_write_date="2026-01-01 00:00:00",
                                          incremental=True, limit=10)
     _, _, args, kw = rec.calls[0]
     assert args[0] == ["|", ["write_date", ">", "2026-01-01 00:00:00"], "&", ["write_date", "=", "2026-01-01 00:00:00"], ["id", ">", 7]]
@@ -112,7 +112,7 @@ def test_transport_failures_are_classified_and_never_leak_text(exc, code):
 @pytest.mark.parametrize("bad", [None, "x", [1], [{"name": "no id"}], [{"id": "7"}], [5]])
 def test_malformed_record_responses_are_rejected(bad):
     with pytest.raises(ProviderError) as e:
-        OdooReadOnlyProvider(Recorder(lambda *a: bad)).fetch_page("project.task", ("name",))
+        OdooReadOnlyProvider(Recorder(lambda *a: bad)).fetch_page("purchase.order", ("name",))
     assert e.value.code == "bad_response"
 
 
@@ -130,8 +130,8 @@ def test_approved_field_validation():
            "msgs": FieldInfo("msgs", "one2many", relation="mail.message"),
            "emp": FieldInfo("emp", "many2one", relation="hr.employee"),
            "att": FieldInfo("att", "many2many", relation="ir.attachment"),
-           "partner": FieldInfo("partner", "many2one", relation="res.partner")}
-    validate_approved_fields("purchase.order", ("name", "partner"), cat)
+           "partner_id": FieldInfo("partner_id", "many2one", relation="res.partner")}
+    validate_approved_fields("purchase.order", ("name", "partner_id"), cat)
     for bad, code in (("missing", "unknown_field"), ("pic", "forbidden_field"), ("body", "forbidden_field"),
                       ("msgs", "forbidden_field"), ("emp", "forbidden_field"), ("att", "forbidden_field")):
         with pytest.raises(ProviderError) as e:

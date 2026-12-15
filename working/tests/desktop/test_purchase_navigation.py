@@ -7,6 +7,7 @@ pytest.importorskip("pytestqt")
 from desktop import navigation
 from desktop.api.models import CurrentUser
 from desktop.ui.pages import PendingPage
+from desktop.ui.purchase_intelligence import PurchaseWorkspace
 from desktop.ui.purchase_page import PurchaseDashboardPage
 from tests.desktop.test_gui import make_controller, select, sign_in  # noqa: F401  (fixtures are reused)
 from tests.desktop.conftest import backend, creds  # noqa: F401
@@ -50,8 +51,10 @@ def test_the_administrator_sidebar_lists_purchase_and_opens_the_real_page(qtbot,
     w = sign_in(qtbot, make_controller(backend.client), creds["admin"])
     assert w.section_titles() == ["Dashboard", "Purchase", "Users", "Departments"]
     assert [w.sidebar.item(i).text() for i in range(w.sidebar.count())] == ["Dashboard", "Purchase", "Users", "Departments"]
-    page = select(w, "Purchase")
-    assert isinstance(page, PurchaseDashboardPage)
+    workspace = select(w, "Purchase")
+    assert isinstance(workspace, PurchaseWorkspace) and isinstance(workspace.orders_page, PurchaseDashboardPage)
+    workspace.tabs.setCurrentWidget(workspace.orders_page)             # the existing orders view, unchanged, is the "All orders" tab
+    page = workspace.orders_page
     qtbot.waitUntil(lambda: page.loaded and page.progress.isHidden(), timeout=8000)
     assert page.card_values["total"].text() == "2" and page.table.rowCount() == 2      # synthetic rows through the real API
     assert not any(isinstance(p, PendingPage) for p in (w.pages[1],))
@@ -59,7 +62,9 @@ def test_the_administrator_sidebar_lists_purchase_and_opens_the_real_page(qtbot,
 
 def test_the_page_uses_the_signed_in_clients_token_and_existing_routes(qtbot, make_controller, backend, creds):
     w = sign_in(qtbot, make_controller(backend.client), creds["admin"])
-    page = select(w, "Purchase")
+    workspace = select(w, "Purchase")
+    workspace.tabs.setCurrentWidget(workspace.orders_page)
+    page = workspace.orders_page
     assert page._api is w._api                              # the one authenticated client, no second connection
     qtbot.waitUntil(lambda: page.loaded and page.progress.isHidden(), timeout=8000)
     assert not [r for r in backend.audit("access_denied")]
@@ -68,7 +73,9 @@ def test_the_page_uses_the_signed_in_clients_token_and_existing_routes(qtbot, ma
 def test_management_and_purchase_user_sidebars_are_unchanged(qtbot, make_controller, backend, creds):
     w = sign_in(qtbot, make_controller(backend.client), creds["management"])
     assert w.section_titles() == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk"]
-    page = select(w, "Purchase")
+    workspace = select(w, "Purchase")
+    workspace.tabs.setCurrentWidget(workspace.orders_page)
+    page = workspace.orders_page
     qtbot.waitUntil(lambda: page.loaded and page.progress.isHidden(), timeout=8000)
 
 

@@ -17,6 +17,7 @@ from app.auth import service
 from app.auth.roles import Department, Role
 from app.auth.scope import DepartmentScope
 from app.auth.service import AuthenticationFailed, Principal
+from app.core import log as safe_log
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -40,9 +41,11 @@ def get_now(request: Request) -> datetime:
 def get_session(request: Request) -> Iterator[Session]:
     try:
         engine = request.app.state.engine_holder.get()
-    except Exception:
+    except Exception as exc:
+        safe_log.log_event("db", 40, "database_unavailable", error_type=safe_log.exception_type(exc))
         raise _unavailable() from None
     if engine is None:
+        safe_log.log_event("db", 30, "database_not_configured")
         raise _unavailable()
     session = Session(engine, expire_on_commit=False)
     try:

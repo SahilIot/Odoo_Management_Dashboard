@@ -140,9 +140,12 @@ def test_non_text_field_entries_are_rejected(bad):
     assert rec.calls == []
 
 
-def test_enforce_approved_list_only_constrains_models_that_have_an_approved_list():
+def test_enforce_approved_list_fails_closed_for_models_without_an_approved_list():
     enforce_approved_list("purchase.order", tuple(APPROVED))
-    enforce_approved_list("project.task", ("anything_goes_until_it_is_approved",))     # unchanged behaviour
+    for model in OTHER_MODELS:            # an empty list means "nothing approved", never "anything goes"
+        with pytest.raises(ProviderError) as ei:
+            enforce_approved_list(model, ("anything_goes_until_it_is_approved",))
+        assert ei.value.code == "field_not_approved"
     with pytest.raises(ProviderError):
         enforce_approved_list("purchase.order", ("activity_state",))
 
@@ -190,8 +193,8 @@ def test_the_relation_policy_does_not_touch_other_models_or_other_fields():
     r = {"id": 1, "partner_id": {"anything": 1}, "name": "x"}
     assert restrict_relations("project.task", r) is r
     assert restrict_relations("purchase.order", {"id": 1, "name": [1, 2, 3]})["name"] == [1, 2, 3]
-    rec = Recorder([{"id": 1, "partner_id": {"anything": 1}}])
-    assert OdooReadOnlyProvider(rec).fetch_page("project.task", ("partner_id",)).records[0]["partner_id"] == {"anything": 1}
+    rec = Recorder([{"id": 1, "name": [1, 2, 3]}])
+    assert OdooReadOnlyProvider(rec).fetch_page("purchase.order", ("name",)).records[0]["name"] == [1, 2, 3]
 
 
 # ------------------------------------------------------------ the live field catalogue check

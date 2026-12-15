@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDateEdit, QFrame, 
 
 from desktop.api.client import ApiClient
 from desktop.api.errors import ApiError, SessionExpired
-from desktop.api.purchase_models import LINK_UNAVAILABLE_TEXT, PurchaseListing, PurchaseOptions, PurchaseSummary, validate_record_link
+from desktop.api.purchase_models import (LINK_UNAVAILABLE_TEXT, PurchaseListing, PurchaseOptions, PurchaseSummary, PurchaseSyncStatus,
+                                         validate_record_link)
 from desktop.ui.pages import plain_label
 from desktop.workers import TaskRunner
 
@@ -34,6 +35,33 @@ UNASSIGNED = "unassigned"
 PAGE_SIZE = 25
 EMPTY_NO_DATA = "No purchase orders have been synchronised yet."
 EMPTY_FILTERED = "No purchase orders match the current filters."
+TRUNCATED_TEXT = "Showing the first {limit:,} orders only. Totals are incomplete."
+TRUNCATED_TEXT_NO_LIMIT = "Showing only part of the orders. Totals are incomplete."
+SYNC_WARNINGS = {
+    "partial": "The last synchronisation was incomplete (a limit was reached). The data may be missing orders.",
+    "running": "A synchronisation is in progress. The data shown may change when it finishes.",
+    "never_synced": "No synchronisation has been recorded yet.",
+}
+# failed and interrupted depend on whether an earlier synchronisation succeeded: (with a previous success, without one)
+SYNC_WARNINGS_BY_SUCCESS = {
+    "failed": ("The last synchronisation failed. The data shown is from the last successful synchronisation, plus any "
+               "records the failed run saved before it stopped.",
+               "The last synchronisation failed and no successful synchronisation is available. Any data shown was saved "
+               "by runs that did not complete."),
+    "interrupted": ("The last synchronisation did not finish. The data shown is from the last successful synchronisation, "
+                    "plus any records the interrupted run saved before it stopped.",
+                    "The last synchronisation did not finish and no successful synchronisation is available. Any data shown "
+                    "was saved by runs that did not complete."),
+}
+
+
+def sync_warning_text(state: str, has_success: bool) -> str | None:
+    """The warning for a sync state, or None when none applies (success or an unknown state)."""
+    if state in SYNC_WARNINGS_BY_SUCCESS:
+        return SYNC_WARNINGS_BY_SUCCESS[state][0 if has_success else 1]
+    return SYNC_WARNINGS.get(state)
+
+
 NO_LINK_BASE_TEXT = "The Odoo web address is not configured on the backend, so links are disabled."
 ANY_DATE = QDate(2000, 1, 1)
 
@@ -80,6 +108,11 @@ class PurchaseDashboardPage(QWidget):
         self.title_label = plain_label("Purchase", object_name="page_title", bold=True)
         self.status = plain_label("", object_name="status")
         self.freshness = plain_label("", object_name="freshness")
+        self.truncation_warning = plain_label("", object_name="truncation_warning", bold=True)
+        self.truncation_warning.hide()
+        self.sync_warning = plain_label("", object_name="sync_warning", bold=True)
+        self.sync_warning.hide()
+        self.last_sync = plain_label("", object_name="last_sync")
         self.progress = QProgressBar()
         self.progress.setObjectName("progress")
         self.progress.setRange(0, 0)
@@ -150,7 +183,7 @@ class PurchaseDashboardPage(QWidget):
         pager.addWidget(self.page_label, 1)
 
         layout = QVBoxLayout(self)
-        for item in (self.title_label, self.freshness):
+        for item in (self.title_label, self.freshness, self.last_sync, self.sync_warning, self.truncation_warning):
             layout.addWidget(item)
         layout.addLayout(cards)
         layout.addWidget(self.confirmed_value)
@@ -227,11 +260,20 @@ class PurchaseDashboardPage(QWidget):
 
     def reload_all(self) -> None:
         """Summary, filter options and the current page (three read-only API calls on a worker thread)."""
-        self._start(lambda: (self._api.get_purchase_summary(), self._api.get_purchase_options(), self._fetch_list()),
-                    self._on_all_loaded)
+        self._start(lambda: (self._api.get_purchase_summary(), self._api.get_purchase_options(), self._fetch_list(),
+                             self._fetch_sync_status()), self._on_all_loaded)
 
     def reload_list(self) -> None:
         self._start(self._fetch_list, self._on_list_loaded)
+
+    def _fetch_sync_status(self) -> PurchaseSyncStatus | None:
+        """The sync status is informational: any failure except an expired session just means "no status shown"."""
+        try:
+            return self._api.get_purchase_sync_status()
+        except SessionExpired:
+            raise
+        except Exception:
+            return None
 
     def _fetch_list(self) -> PurchaseListing:
         return self._api.list_purchases(page=self.page_number, page_size=PAGE_SIZE, **self.current_filters())
@@ -248,8 +290,9 @@ class PurchaseDashboardPage(QWidget):
             handler(data)
 
     def _on_all_loaded(self, data) -> None:
-        summary, options, listing = data
+        summary, options, listing, sync = data
         self._show_summary(summary)
+        self._show_sync_status(sync)
         self._reset_option_combos(options)
         self._on_list_loaded(listing)
 
@@ -257,6 +300,8 @@ class PurchaseDashboardPage(QWidget):
         self._busy(False)
         self.loaded = True
         self.last_listing = listing
+        if listing.truncated:
+            self._show_truncation(True, listing.record_limit)
         self.pages = max(listing.pages, 1)
         self._link_base = listing.link.base
         self._link_message = listing.link.message
@@ -282,7 +327,28 @@ class PurchaseDashboardPage(QWidget):
         self.status.setText("Error: " + (exc.message if isinstance(exc, ApiError) else "Something went wrong. Please try again."))
 
     # ---- rendering ----------------------------------------------------------------------------------------------------
+    def _show_truncation(self, truncated: bool, limit: int) -> None:
+        """Visible only while the backend says the cache holds more orders than it displays."""
+        if truncated:
+            self.truncation_warning.setText(TRUNCATED_TEXT.format(limit=limit) if limit > 0 else TRUNCATED_TEXT_NO_LIMIT)
+        self.truncation_warning.setVisible(truncated)
+
+    def _show_sync_status(self, status: PurchaseSyncStatus | None) -> None:
+        """Last successful synchronisation, plus a warning unless the latest attempt succeeded. None (unknown) shows nothing."""
+        text = None if status is None else sync_warning_text(status.state, status.last_success is not None)
+        if text is None:
+            self.sync_warning.clear()
+        else:
+            self.sync_warning.setText(text)
+        self.sync_warning.setVisible(text is not None)
+        if status is not None and status.last_success is not None:
+            self.last_sync.setText("Last successful synchronisation: "
+                                   + format_when(status.last_success.finished_at or status.last_success.started_at))
+        else:
+            self.last_sync.setText("No successful synchronisation recorded." if status is not None else "")
+
     def _show_summary(self, summary: PurchaseSummary) -> None:
+        self._show_truncation(summary.truncated, summary.record_limit)
         for key, label in self.card_values.items():
             label.setText(f"{getattr(summary, key):,}")
         if summary.confirmed_value:

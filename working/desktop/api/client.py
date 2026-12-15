@@ -14,8 +14,8 @@ from typing import Any
 
 import httpx
 
-from desktop.api import models, purchase_models
-from desktop.api.errors import (ApiError, ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
+from desktop.api import intelligence_models, models, purchase_models
+from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
 from desktop.config import DEFAULT_BACKEND_URL, BackendUrlError, is_loopback_host, validate_backend_url
 
@@ -154,6 +154,9 @@ class ApiClient:
     def get_purchase_summary(self) -> purchase_models.PurchaseSummary:
         return purchase_models.parse_summary(self._request("GET", "/purchases/summary"))
 
+    def get_purchase_sync_status(self) -> purchase_models.PurchaseSyncStatus:
+        return purchase_models.parse_sync_status(self._request("GET", "/purchases/sync-status"))
+
     def get_purchase_options(self) -> purchase_models.PurchaseOptions:
         return purchase_models.parse_options(self._request("GET", "/purchases/options"))
 
@@ -177,3 +180,48 @@ class ApiClient:
         if unassigned:
             params["unassigned"] = "true"
         return purchase_models.parse_listing(self._request("GET", "/purchases", params=params))
+
+    # ---- purchase intelligence (read-only; Stage 6A endpoints) ----------------------------------------------------
+    def get_intelligence_overview(self) -> intelligence_models.Overview:
+        return intelligence_models.parse_overview(self._request("GET", "/purchases/intelligence/overview"))
+
+    @staticmethod
+    def _intel_params(*, page, page_size, supplier_id=None, user_id=None, unassigned=False, extra=None) -> dict:
+        def is_count(v) -> bool:
+            return type(v) is int and v >= 1
+
+        if (not is_count(page) or not (is_count(page_size) and page_size <= 100) or (supplier_id is not None and not is_count(supplier_id))
+                or (user_id is not None and not is_count(user_id)) or not isinstance(unassigned, bool)):
+            raise RejectedRequest()
+        params: dict[str, Any] = {"page": page, "page_size": page_size}
+        for key, value in (("supplier_id", supplier_id), ("user_id", user_id)):
+            if value is not None:
+                params[key] = value
+        if unassigned:
+            params["unassigned"] = "true"
+        params.update(extra or {})
+        return params
+
+    def list_intelligence_late(self, *, link_base: str | None, supplier_id: int | None = None, user_id: int | None = None,
+                               unassigned: bool = False, min_days: int = 1, page: int = 1,
+                               page_size: int = 50) -> intelligence_models.LateListing:
+        if type(min_days) is not int or min_days < 1:
+            raise RejectedRequest()
+        params = self._intel_params(page=page, page_size=page_size, supplier_id=supplier_id, user_id=user_id, unassigned=unassigned,
+                                    extra={"min_days": min_days} if min_days > 1 else None)
+        return intelligence_models.parse_late(self._request("GET", "/purchases/intelligence/late", params=params),
+                                              intelligence_models.link_validator(link_base))
+
+    def list_intelligence_suppliers(self, *, page: int = 1, page_size: int = 50) -> intelligence_models.SuppliersListing:
+        params = self._intel_params(page=page, page_size=page_size)
+        return intelligence_models.parse_suppliers(self._request("GET", "/purchases/intelligence/suppliers", params=params))
+
+    def list_intelligence_follow_up(self, *, link_base: str | None, rule: str | None = None, supplier_id: int | None = None,
+                                    user_id: int | None = None, unassigned: bool = False, page: int = 1,
+                                    page_size: int = 50) -> intelligence_models.FollowUpListing:
+        if rule is not None and rule not in intelligence_models.RULES:
+            raise RejectedRequest()
+        params = self._intel_params(page=page, page_size=page_size, supplier_id=supplier_id, user_id=user_id, unassigned=unassigned,
+                                    extra={"rule": rule} if rule else None)
+        return intelligence_models.parse_follow_up(self._request("GET", "/purchases/intelligence/follow-up", params=params),
+                                                   intelligence_models.link_validator(link_base))

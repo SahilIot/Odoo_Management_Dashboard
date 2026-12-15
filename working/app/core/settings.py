@@ -28,6 +28,11 @@ Variables (all optional except the secret; a blank value counts as not set):
     DASHBOARD_PORT              default 8000, 1024 to 65535
     DASHBOARD_DEV_DATABASE_URL  used when DASHBOARD_ENV is development; ``postgresql+psycopg://...``
     DASHBOARD_PROD_DATABASE_URL used when DASHBOARD_ENV is production;  ``postgresql+psycopg://...``
+    DASHBOARD_LOG_LEVEL         optional; DEBUG, INFO, WARNING or ERROR. Default INFO in development and
+                                WARNING in production. DEBUG is refused in production.
+    DASHBOARD_LOG_FILE          optional; absolute path of a log file (rotated at 5 MB, 5 files, mode 0600).
+                                Without it, safe log lines go to standard error. An unusable path never
+                                stops the application starting.
     DASHBOARD_ODOO_WEB_URL      optional; the Odoo WEB address used only to build "Open in Odoo" links
                                 (scheme, host and optional port; no path, no credentials). It is separate
                                 from the XML-RPC settings, is never used to connect, and production
@@ -61,7 +66,9 @@ VAR_PROD_DATABASE_URL = "DASHBOARD_PROD_DATABASE_URL"
 VAR_ODOO_WEB_URL = "DASHBOARD_ODOO_WEB_URL"
 KNOWN_VARIABLES = frozenset({VAR_ENV, VAR_JWT_SECRET, VAR_BIND_HOST, VAR_PORT,
                              VAR_DEV_DATABASE_URL, VAR_PROD_DATABASE_URL})
-OPTIONAL_VARIABLES = frozenset({VAR_ODOO_WEB_URL})      # accepted, but not part of the sample configuration template
+VAR_LOG_LEVEL = "DASHBOARD_LOG_LEVEL"
+VAR_LOG_FILE = "DASHBOARD_LOG_FILE"
+OPTIONAL_VARIABLES = frozenset({VAR_ODOO_WEB_URL, VAR_LOG_LEVEL, VAR_LOG_FILE})      # accepted, but not part of the sample configuration template
 
 ENV_DEVELOPMENT = "development"
 ENV_PRODUCTION = "production"
@@ -86,6 +93,8 @@ class DashboardSettings:
     port: int
     database_url: str | None = field(repr=False)
     web_link_base: str | None = None
+    log_level: str = "INFO"
+    log_file: str | None = field(default=None, repr=False)
 
     @property
     def docs_enabled(self) -> bool:
@@ -258,6 +267,33 @@ def _web_link_base(environ: Mapping[str, str], environment: str) -> str | None:
     return validate_web_link_base(value, require_https=environment == ENV_PRODUCTION)
 
 
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+MAX_LOG_FILE_LENGTH = 512
+
+
+def _log_level(environ: Mapping[str, str], environment: str) -> str:
+    value = _text(environ, VAR_LOG_LEVEL)
+    if value is None:
+        return "INFO" if environment == ENV_DEVELOPMENT else "WARNING"
+    level = value.strip().upper()
+    if level not in LOG_LEVELS:
+        raise ConfigError(f"{VAR_LOG_LEVEL} must be one of: {', '.join(LOG_LEVELS)}.")
+    if level == "DEBUG" and environment == ENV_PRODUCTION:
+        raise ConfigError(f"{VAR_LOG_LEVEL}=DEBUG is not allowed in production.")
+    return level
+
+
+def _log_file(environ: Mapping[str, str]) -> str | None:
+    """Text checks only (the file system is looked at when logging starts). The value is never echoed."""
+    value = _text(environ, VAR_LOG_FILE)
+    if value is None:
+        return None
+    if (value != value.strip() or len(value) > MAX_LOG_FILE_LENGTH or not value.startswith("/") or value.endswith("/")
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value) or ".." in value.split("/")):
+        raise ConfigError(f"{VAR_LOG_FILE} must be an absolute file path without '..' or control characters.")
+    return value
+
+
 def load_dashboard_settings(environ: Mapping[str, str]) -> DashboardSettings:
     """Build the settings from ``environ``. The mapping is required and is never modified.
 
@@ -274,4 +310,6 @@ def load_dashboard_settings(environ: Mapping[str, str]) -> DashboardSettings:
         port=_port(environ),
         database_url=_database_url(environ, environment),
         web_link_base=_web_link_base(environ, environment),
+        log_level=_log_level(environ, environment),
+        log_file=_log_file(environ),
     )

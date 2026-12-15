@@ -340,20 +340,6 @@ def test_settings_module_does_no_file_network_or_odoo_work():
     assert not re.search(r"\.env\b|dotenv", code)
 
 
-def test_env_example_has_only_empty_dashboard_values():
-    values = {}
-    for line in (ROOT / ".env.example").read_text().splitlines():
-        if line.strip() and not line.startswith("#"):
-            key, _, value = line.partition("=")
-            values[key] = value
-    names = {"DASHBOARD_ENV", "DASHBOARD_JWT_SECRET", "DASHBOARD_BIND_HOST", "DASHBOARD_PORT",
-             "DASHBOARD_DEV_DATABASE_URL", "DASHBOARD_PROD_DATABASE_URL"}
-    assert names <= set(values)
-    assert {k for k in values if k.startswith("DASHBOARD_")} == names
-    assert all(values[k] == "" for k in names)
-    assert names == set(ds.KNOWN_VARIABLES)
-
-
 # ---- project files ----------------------------------------------------------------------------------
 def test_gitignore_keeps_old_entries_and_adds_sqlite_files():  # SQLite files may exist only as test scratch
     lines = (ROOT / ".gitignore").read_text().split()

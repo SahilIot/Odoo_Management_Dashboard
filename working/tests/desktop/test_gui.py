@@ -208,7 +208,7 @@ def test_management_window_has_five_department_sections_with_the_pending_message
     for title in w.section_titles()[1:]:
         if title == "Purchase":           # Stage B: Purchase now has a real dashboard (see tests/desktop/test_purchase_page.py)
             purchase = select(w, title)
-            qtbot.waitUntil(lambda: purchase.loaded, timeout=8000)      # let its read-only request finish before teardown
+            qtbot.waitUntil(lambda: purchase.overview.loaded, timeout=8000)      # let its read-only request finish before teardown
             assert PENDING_TEXT not in all_text(purchase)
             continue
         page = select(w, title)

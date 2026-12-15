@@ -18,6 +18,7 @@ from app.auth import audit, passwords, tokens
 from app.auth.locks import lock_administrators
 from app.auth.roles import DEPARTMENT_NAMES, Department, Role, role_department_is_consistent
 from app.auth.scope import DepartmentScope
+from app.core import log as safe_log
 from app.models.auth import DepartmentRecord, RevokedToken, User
 
 MAX_FAILED_ATTEMPTS = 5
@@ -104,6 +105,8 @@ def _fail_login(session: Session, now: datetime, reason: str, user: User | None 
     audit.record(session, audit.EVENT_LOGIN_FAILURE, "failure", now=now,
                  target_user_id=user.id if user else None, detail={"reason": reason, **extra})
     session.commit()
+    # Fixed reason code and the account id only; never the username or anything the caller typed.
+    safe_log.log_event("auth", 30, "login_failed", reason=reason, user_id=user.id if user else None)
     raise AuthenticationFailed
 
 
@@ -142,6 +145,7 @@ def authenticate(session: Session, *, username: object, password: object, secret
     token, _claims = tokens.issue_token(secret, user_id=user.id, token_version=user.token_version, now=now,
                                         ttl_seconds=ttl_seconds)
     session.commit()
+    safe_log.log_event("auth", 20, "login_success", user_id=user.id)
     return LoginResult(token, ttl_seconds, user)
 
 
@@ -169,6 +173,7 @@ def logout(session: Session, principal: Principal, *, now: datetime) -> None:
                                  expires_at=principal.token_expires_at, revoked_at=now))
     audit.record(session, audit.EVENT_LOGOUT, "success", now=now, actor_user_id=principal.user_id)
     session.commit()
+    safe_log.log_event("auth", 20, "logout", user_id=principal.user_id)
 
 
 def record_denied(session: Session, principal: Principal, reason: str, *, now: datetime, **detail: Any) -> None:
@@ -177,6 +182,8 @@ def record_denied(session: Session, principal: Principal, reason: str, *, now: d
     audit.record(session, audit.EVENT_ACCESS_DENIED, "denied", now=now, actor_user_id=principal.user_id,
                  detail={"reason": reason, **detail})
     session.commit()
+    safe_log.log_event("auth", 30, "access_denied", reason=reason, user_id=principal.user_id,
+                       role=principal.role.value)
 
 
 # ---- user management (administrators only) --------------------------------------------------------------------------------

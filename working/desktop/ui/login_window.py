@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFormLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
 from desktop.api.client import ApiClient
-from desktop.api.errors import ApiError, ConnectionFailed, LoginFailed, ServiceUnavailable
+from desktop.api.errors import ConnectionFailed, ServiceUnavailable
 from desktop.api.models import CurrentUser
 from desktop.workers import TaskRunner
 
