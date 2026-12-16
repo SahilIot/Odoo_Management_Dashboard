@@ -18,7 +18,18 @@ BASE = "http://127.0.0.1:8000"
 def backend(fast_hasher):
     env = Env()
     yield env
-    env.engine.dispose()
+    env.engine.dispose()                       # also removes the temporary database directory
+
+
+@pytest.fixture(autouse=True)
+def _backend_outlives_the_controllers(request):
+    """Teardown order. pytest tears fixtures down in the reverse of their set-up order, and autouse fixtures are set up first.
+    Setting ``backend`` up here, before ``make_controller`` or anything else a test asks for, makes it the LAST thing torn down:
+    the controller's shutdown (which sends /auth/logout) therefore runs while the database still exists, and only afterwards is
+    the engine disposed and the temporary database removed."""
+    if "backend" in request.fixturenames:
+        request.getfixturevalue("backend")
+    yield
 
 
 def mock_client(handler) -> httpx.Client:

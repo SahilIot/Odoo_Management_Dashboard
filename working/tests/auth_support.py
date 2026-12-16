@@ -1,4 +1,8 @@
-"""Shared helpers for the authentication tests. Everything is in-memory SQLite and fakes; no network, no PostgreSQL."""
+"""Shared helpers for the authentication tests. Everything is a throw-away SQLite file and fakes; no network, no PostgreSQL."""
+import shutil
+import tempfile
+import threading
+import weakref
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -7,7 +11,7 @@ from fastapi import Depends
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import QueuePool
 
 import app.models.auth  # noqa: F401
 import app.models.sync  # noqa: F401
@@ -48,11 +52,38 @@ def fast_hasher(monkeypatch):
     monkeypatch.setattr(passwords, "_DUMMY_HASH", None)
 
 
+TEST_DB_PREFIX = "dash_test_db_"
+_live_dirs: set[str] = set()                     # directories of temporary test databases that still exist (see remove_test_db)
+_live_lock = threading.Lock()
+
+
+def remove_test_db(directory: str) -> None:
+    """Delete one temporary database directory. Safe to call more than once."""
+    shutil.rmtree(directory, ignore_errors=True)
+    with _live_lock:
+        _live_dirs.discard(directory)
+
+
 def make_engine():
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    """A fresh, isolated SQLite database in its own temporary directory, with ordinary connection pooling.
+
+    Every request gets its OWN DBAPI connection (a QueuePool), exactly like the PostgreSQL engine in production, so concurrent
+    requests from the desktop worker threads never share one sqlite3 connection. WAL plus a generous busy timeout let those
+    connections read and write at the same time. The directory is removed when the engine is disposed, when the engine object
+    is garbage collected, and (at the latest) when the interpreter exits."""
+    directory = tempfile.mkdtemp(prefix=TEST_DB_PREFIX)
+    with _live_lock:
+        _live_dirs.add(directory)
+    engine = create_engine(f"sqlite:///{directory}/test.sqlite3", poolclass=QueuePool, pool_size=8, max_overflow=16,
+                           connect_args={"check_same_thread": False, "timeout": 30})
+    engine.test_db_directory = directory
+    weakref.finalize(engine, remove_test_db, directory)                      # also runs at interpreter exit
+    event.listen(engine, "engine_disposed", lambda _engine: remove_test_db(directory))
 
     @event.listens_for(engine, "connect")
-    def _fk(dbapi_connection, _record):
+    def _pragmas(dbapi_connection, _record):
+        dbapi_connection.execute("PRAGMA journal_mode=WAL")
+        dbapi_connection.execute("PRAGMA busy_timeout=30000")
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
     Base.metadata.create_all(engine)

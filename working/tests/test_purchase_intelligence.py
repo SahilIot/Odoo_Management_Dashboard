@@ -480,7 +480,7 @@ def test_responses_are_not_cacheable_and_leak_nothing(env):
 
 def test_only_get_routes_exist_under_the_intelligence_prefix(env):
     paths = {p: set(ops) for p, ops in env.app.openapi()["paths"].items() if p.startswith("/purchases/intelligence")}
-    assert paths == {BASE + p: {"get"} for p in PATHS}
+    assert paths == {BASE + p: {"get"} for p in PATHS + ("/attention",)}      # Stage 7B.1c added /attention (tests/test_purchase_attention.py)
 
 
 # ======================================================================== existing API compatibility

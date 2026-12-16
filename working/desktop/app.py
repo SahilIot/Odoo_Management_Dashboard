@@ -26,10 +26,13 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from desktop.controller import AppController
+    from desktop.ui.theme_manager import ThemeManager
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Odoo Management Dashboard")
-    controller = AppController(api)
+    theme = ThemeManager()                  # Light at every start; the choice is never stored
+    theme.install(app)                      # Fusion style, palette and stylesheet
+    controller = AppController(api, theme=theme)
     app.aboutToQuit.connect(controller.shutdown)
     controller.start()
     return app.exec()

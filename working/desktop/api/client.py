@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from desktop.api import intelligence_models, models, purchase_models
+from desktop.api import attention_models, intelligence_models, models, purchase_models
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
 from desktop.config import DEFAULT_BACKEND_URL, BackendUrlError, is_loopback_host, validate_backend_url
@@ -211,6 +211,10 @@ class ApiClient:
                                     extra={"min_days": min_days} if min_days > 1 else None)
         return intelligence_models.parse_late(self._request("GET", "/purchases/intelligence/late", params=params),
                                               intelligence_models.link_validator(link_base))
+
+    def get_intelligence_attention(self) -> attention_models.Attention:
+        """Estimated approval / RFQ ageing (Stage 7B.1c; read-only, cached data)."""
+        return attention_models.parse_attention(self._request("GET", "/purchases/intelligence/attention"))
 
     def list_intelligence_suppliers(self, *, page: int = 1, page_size: int = 50) -> intelligence_models.SuppliersListing:
         params = self._intel_params(page=page, page_size=page_size)

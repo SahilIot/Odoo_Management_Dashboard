@@ -39,6 +39,8 @@ PURCHASE_ROUTES = {"/purchases", "/purchases/summary", "/purchases/status-distri
 # Stage 6A: read-only Purchase Intelligence (GET only; see tests/test_purchase_intelligence.py)
 PURCHASE_ROUTES |= {"/purchases/intelligence/overview", "/purchases/intelligence/late", "/purchases/intelligence/suppliers",
                     "/purchases/intelligence/follow-up"}
+# Stage 7B.1c: estimated approval / RFQ ageing (GET only; see tests/test_purchase_attention.py)
+PURCHASE_ROUTES |= {"/purchases/intelligence/attention"}
 
 
 def test_server_app_has_only_health_auth_admin_purchase_routes_plus_docs_in_development():

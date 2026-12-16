@@ -18,6 +18,7 @@ from desktop.api.models import CurrentUser
 from desktop.controller import EXPIRED_NOTICE, LOGOUT_NOTICE, LOGOUT_OFFLINE_NOTICE, AppController
 from desktop.ui.login_window import GENERIC_FAILURE, LoginWindow
 from desktop.ui.pages import PENDING_TEXT, DashboardPage, DepartmentsPage, UsersPage
+from desktop.ui.purchase_analytics_page import PurchaseAnalyticsPage
 from desktop.workers import TaskRunner
 from tests.desktop.conftest import BASE, mock_client
 
@@ -202,14 +203,20 @@ def test_administrator_window(qtbot, make_controller, backend, creds):
     assert PENDING_TEXT in all_text(w.pages[0])
 
 
-def test_management_window_has_five_department_sections_with_the_pending_message(qtbot, make_controller, backend, creds):
+@pytest.fixture
+def analytics(monkeypatch):
+    """Select the Purchase Analytics page explicitly, whatever ``PURCHASE_PAGE_VARIANT`` is set to locally."""
+    from desktop.ui import main_window
+    monkeypatch.setattr(main_window, "PURCHASE_PAGE_VARIANT", "analytics")
+
+
+def test_management_window_has_five_department_sections_with_the_pending_message(qtbot, make_controller, backend, creds, analytics):
     w = sign_in(qtbot, make_controller(backend.client), creds["management"])
     assert w.section_titles() == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk"]
     for title in w.section_titles()[1:]:
-        if title == "Purchase":           # Stage B: Purchase now has a real dashboard (see tests/desktop/test_purchase_page.py)
-            purchase = select(w, title)
-            qtbot.waitUntil(lambda: purchase.overview.loaded, timeout=8000)      # let its read-only request finish before teardown
-            assert PENDING_TEXT not in all_text(purchase)
+        if title == "Purchase":           # Purchase has its own page, never the pending message. Stage 7B.1c: the Purchase Analytics page,
+            purchase = select(w, title)       # which loads its attention data through two read-only requests (Stage 7A: test_purchase_page.py)
+            assert isinstance(purchase, PurchaseAnalyticsPage) and PENDING_TEXT not in all_text(purchase)
             continue
         page = select(w, title)
         assert PENDING_TEXT in all_text(page) and page.findChildren(QPushButton) == []

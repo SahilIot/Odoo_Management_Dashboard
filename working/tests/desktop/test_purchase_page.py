@@ -20,6 +20,7 @@ from desktop.api.client import ApiClient
 from desktop.api.purchase_models import (LINK_UNAVAILABLE_TEXT, parse_listing, parse_options, parse_summary, parse_sync_status,
                                          validate_record_link)
 from desktop.ui import purchase_page
+from desktop.ui.purchase_intelligence_page import PurchaseIntelligencePage
 from desktop.ui.purchase_page import (ANY_DATE, EMPTY_FILTERED, EMPTY_NO_DATA, HEADERS, LINK_COLUMN, LINK_LABEL, NO_LINK_BASE_TEXT,
                                       PurchaseDashboardPage, format_amount, format_when)
 from desktop.workers import TaskRunner
@@ -546,25 +547,29 @@ def test_no_odoo_address_is_hard_coded_in_the_desktop_package():
 
 
 # ---- navigation and the real backend --------------------------------------------------------------------------------------
-def test_the_purchase_section_shows_the_real_page_for_management_and_purchase_users(qtbot, make_controller, backend, creds):
+@pytest.fixture
+def stage7a(monkeypatch):
+    """Stage 7A fallback variant: these tests keep proving the data path (real backend, existing read-only routes) end to end."""
+    from desktop.ui import main_window
+    monkeypatch.setattr(main_window, "PURCHASE_PAGE_VARIANT", "stage7a")
+
+
+def test_the_purchase_section_shows_the_real_page_for_management_and_purchase_users(qtbot, make_controller, backend, creds, stage7a):
     w = sign_in(qtbot, make_controller(backend.client), creds["management"])
-    workspace = select(w, "Purchase")
-    assert isinstance(workspace.orders_page, PurchaseDashboardPage)
-    workspace.tabs.setCurrentWidget(workspace.orders_page)
-    page = workspace.orders_page
+    page = select(w, "Purchase")
+    assert isinstance(page, PurchaseIntelligencePage)               # Stage 7A: the single-page view (the orders table returns in 7C)
     qtbot.waitUntil(lambda: page.loaded and page.progress.isHidden(), timeout=8000)
-    assert page.table.rowCount() == 2 and {cell(page, r, 0) for r in range(2)} == {"PURCHASE-1", "PURCHASE-2"}
+    assert page.cards["total"][0].text() == "2"                     # the two synthetic orders, through the real API
     assert [type(select(w, t)).__name__ for t in ("Project", "Quality")] == ["PendingPage", "PendingPage"]
 
 
-def test_a_purchase_department_user_gets_the_page_and_other_departments_do_not_see_the_section(qtbot, make_controller, backend, creds):
+def test_a_purchase_department_user_gets_the_page_and_other_departments_do_not_see_the_section(qtbot, make_controller, backend, creds, stage7a):
     w = sign_in(qtbot, make_controller(backend.client), creds["purchase"])
     assert w.section_titles() == ["Dashboard", "Purchase"]
-    workspace = select(w, "Purchase")
-    workspace.tabs.setCurrentWidget(workspace.orders_page)
-    page = workspace.orders_page
+    page = select(w, "Purchase")
+    assert isinstance(page, PurchaseIntelligencePage)
     qtbot.waitUntil(lambda: page.loaded and page.progress.isHidden(), timeout=8000)
-    assert page.card_values["total"].text() == "2"
+    assert page.cards["total"][0].text() == "2"
 
 
 def test_the_backend_denial_for_another_department_is_shown_as_a_permission_error(qtbot, backend, creds, runner):

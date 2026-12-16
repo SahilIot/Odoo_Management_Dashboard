@@ -6,11 +6,25 @@ pytest.importorskip("pytestqt")
 
 from desktop import navigation
 from desktop.api.models import CurrentUser
+from desktop.ui import main_window
 from desktop.ui.pages import PendingPage
-from desktop.ui.purchase_intelligence import PurchaseWorkspace
+from desktop.ui.purchase_analytics_page import PurchaseAnalyticsPage
+from desktop.ui.purchase_intelligence_page import PurchaseIntelligencePage
 from desktop.ui.purchase_page import PurchaseDashboardPage
 from tests.desktop.test_gui import make_controller, select, sign_in  # noqa: F401  (fixtures are reused)
 from tests.desktop.conftest import backend, creds  # noqa: F401
+
+
+@pytest.fixture
+def stage7a(monkeypatch):
+    """The Stage 7A fallback (``PURCHASE_PAGE_VARIANT = "stage7a"``): the page that loads data through the existing read-only routes."""
+    monkeypatch.setattr(main_window, "PURCHASE_PAGE_VARIANT", "stage7a")
+
+
+@pytest.fixture
+def analytics(monkeypatch):
+    """The Purchase Analytics page (``PURCHASE_PAGE_VARIANT = "analytics"``), selected explicitly so these tests never depend on the local setting."""
+    monkeypatch.setattr(main_window, "PURCHASE_PAGE_VARIANT", "analytics")
 
 
 def user(role, department=None):
@@ -47,35 +61,39 @@ def test_unknown_roles_still_fail_closed_to_the_dashboard_only():
         assert titles(u) == ["Dashboard"]
 
 
-def test_the_administrator_sidebar_lists_purchase_and_opens_the_real_page(qtbot, make_controller, backend, creds):
+@pytest.mark.parametrize("who", ["admin", "management", "purchase"])
+def test_the_analytics_variant_opens_the_analytics_page_for_every_allowed_role(qtbot, make_controller, backend, creds, who, analytics):
+    assert main_window.PURCHASE_PAGE_VARIANTS == ("analytics", "stage7a")
+    w = sign_in(qtbot, make_controller(backend.client), creds[who])
+    page = select(w, "Purchase")
+    assert isinstance(page, PurchaseAnalyticsPage) and page.attention.connected           # Stage 7B.1c: connected to the service
+    assert [w.sidebar.item(i).text() for i in range(w.sidebar.count())] == w.section_titles()
+
+
+def test_the_administrator_sidebar_lists_purchase_and_opens_the_real_page(qtbot, make_controller, backend, creds, stage7a):
     w = sign_in(qtbot, make_controller(backend.client), creds["admin"])
     assert w.section_titles() == ["Dashboard", "Purchase", "Users", "Departments"]
     assert [w.sidebar.item(i).text() for i in range(w.sidebar.count())] == ["Dashboard", "Purchase", "Users", "Departments"]
-    workspace = select(w, "Purchase")
-    assert isinstance(workspace, PurchaseWorkspace) and isinstance(workspace.orders_page, PurchaseDashboardPage)
-    workspace.tabs.setCurrentWidget(workspace.orders_page)             # the existing orders view, unchanged, is the "All orders" tab
-    page = workspace.orders_page
+    page = select(w, "Purchase")
+    assert isinstance(page, PurchaseIntelligencePage)                  # Stage 7A: one scrollable page, no tabs
     qtbot.waitUntil(lambda: page.loaded and page.progress.isHidden(), timeout=8000)
-    assert page.card_values["total"].text() == "2" and page.table.rowCount() == 2      # synthetic rows through the real API
+    assert page.cards["total"][0].text() == "2"                        # synthetic rows through the real API
     assert not any(isinstance(p, PendingPage) for p in (w.pages[1],))
 
 
-def test_the_page_uses_the_signed_in_clients_token_and_existing_routes(qtbot, make_controller, backend, creds):
+def test_the_page_uses_the_signed_in_clients_token_and_existing_routes(qtbot, make_controller, backend, creds, stage7a):
     w = sign_in(qtbot, make_controller(backend.client), creds["admin"])
-    workspace = select(w, "Purchase")
-    workspace.tabs.setCurrentWidget(workspace.orders_page)
-    page = workspace.orders_page
+    page = select(w, "Purchase")
     assert page._api is w._api                              # the one authenticated client, no second connection
     qtbot.waitUntil(lambda: page.loaded and page.progress.isHidden(), timeout=8000)
     assert not [r for r in backend.audit("access_denied")]
 
 
-def test_management_and_purchase_user_sidebars_are_unchanged(qtbot, make_controller, backend, creds):
+def test_management_and_purchase_user_sidebars_are_unchanged(qtbot, make_controller, backend, creds, stage7a):
     w = sign_in(qtbot, make_controller(backend.client), creds["management"])
     assert w.section_titles() == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk"]
-    workspace = select(w, "Purchase")
-    workspace.tabs.setCurrentWidget(workspace.orders_page)
-    page = workspace.orders_page
+    page = select(w, "Purchase")
+    assert isinstance(page, PurchaseIntelligencePage)
     qtbot.waitUntil(lambda: page.loaded and page.progress.isHidden(), timeout=8000)
 
 

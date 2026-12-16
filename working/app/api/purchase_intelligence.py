@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_now, get_session
 from app.api.purchase_access import require_purchase_access
 from app.auth.service import Principal
+from app.purchases import attention as attention_ix
 from app.purchases import intelligence as ix
 from app.purchases.cache import TTL, OrderCache, Snapshot, get_order_cache
 from app.purchases.links import build_purchase_url
@@ -236,6 +237,34 @@ class FollowUpOut(BaseModel):
     items: list[FollowUpItem]
 
 
+class AgeBucket(BaseModel):
+    bucket: str
+    min_days: int
+    max_days: int | None
+    count: int
+    over_threshold: bool
+
+
+class AgeGroup(BaseModel):
+    total: int
+    over_threshold: int
+    threshold_days: int
+    not_assessable: int
+    future_dated: int
+    oldest_days: int | None
+    ageing: list[AgeBucket]
+
+
+class AttentionOut(BaseModel):
+    meta: Meta
+    provenance: dict[str, str]
+    unavailable: list[Unavailable]
+    basis: Source
+    age_note: str
+    approval: AgeGroup
+    rfq: AgeGroup
+
+
 def _meta(snap: Snapshot, today: date) -> Meta:
     reasons: list[str] = []
     if snap.truncated:
@@ -322,3 +351,15 @@ def follow_up(request: Request, response: Response, rule: RuleName | None = None
     data = ix.follow_up(snap.orders, today, ix.OrderFilter(supplier_id, user_id, unassigned), rule=rule, page=page,
                         page_size=page_size, url_for=_url(request))
     return {**common, **data, "page": page, "page_size": page_size, "pages": -(-data["total"] // page_size)}
+
+
+@router.get("/attention", response_model=AttentionOut)
+def attention(response: Response, principal: Principal = Depends(require_purchase_access),
+              session: Session = Depends(get_session), now: datetime = Depends(get_now),
+              cache: OrderCache = Depends(get_order_cache)) -> dict:
+    """Estimated ageing of orders awaiting approval and of RFQ / RFQ Sent orders (from date_order). Cached data only."""
+    response.headers.update(_NO_STORE)
+    snap = _snapshot(session, principal, now, cache)
+    common, today = _common(snap, now, {"approval": ix.SRC_EST, "rfq": ix.SRC_EST, "ageing": ix.SRC_EST, "over_threshold": ix.SRC_EST,
+                                        "not_assessable": ix.SRC_CALC, "future_dated": ix.SRC_CALC, "oldest_days": ix.SRC_EST})
+    return {**common, **attention_ix.attention(snap.orders, today), "basis": ix.SRC_EST}
