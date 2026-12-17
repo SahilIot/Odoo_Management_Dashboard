@@ -18,7 +18,11 @@ from desktop.api.client import ApiClient
 from desktop.api.models import CurrentUser
 from desktop.ui import main_window, purchase_analytics_page as pa, responsive, theme
 from desktop.ui.main_window import MainWindow
-from desktop.ui.purchase_analytics_page import PurchaseAnalyticsPage
+from desktop.ui.follow_up_section import FollowUpSection
+from desktop.ui.orders_section import OrdersSection
+from desktop.ui.nem_delays_section import NemDelaysSection
+from desktop.ui.purchase_analytics_page import PLACEHOLDER_NAME, PurchaseAnalyticsPage
+from desktop.ui.supplier_section import SupplierSection
 from desktop.ui.theme_manager import ThemeManager
 from desktop.workers import TaskRunner
 from tests.desktop.conftest import BASE, mock_client
@@ -83,21 +87,52 @@ def test_the_attention_section_has_five_kpi_cards_and_three_panels_and_nothing_i
     assert page.attention.table.rowCount() == 0 and page.attention.loaded is False
 
 
-def test_the_four_section_switcher_and_the_three_placeholders(qtbot):
+def test_the_four_section_switcher_with_four_real_sections_and_no_placeholder(qtbot):
     page = make_page(qtbot)
-    assert page.switcher.keys == ["attention", "suppliers", "follow_up", "orders"]
+    # Stage 7C: eight sections, in the order management asked for
+    assert page.switcher.keys == ["attention", "receipts", "scheduled", "passed", "older", "suppliers", "follow_up", "orders"]
     assert [b.text() for b in page.switcher.findChildren(QPushButton)] == [
-        "Purchase attention", "Supplier analysis", "Follow-up", "All purchase orders"]
+        "Purchase attention", "PO Receipt NEM delays", "Scheduled deliveries", "Date passed", "Older than 3 days", "Supplier analysis",
+        "Follow-up", "All purchase orders"]
     assert page.current_section == "attention" and page.sections["attention"].isVisible()
-    for key, title in (("suppliers", "Supplier analysis"), ("follow_up", "Follow-up"), ("orders", "All purchase orders")):
-        panel = page.sections[key]
-        assert not panel.isVisible() and panel.heading.title_label.text() == title
-        assert [l.text() for l in panel.findChildren(QLabel)].count(pa.PLACEHOLDER_NAME) == 1
-        page.show_section(key)
-        assert page.current_section == key and panel.isVisible() and not page.sections["attention"].isVisible()
-        assert "Placeholder" in [l.text() for l in panel.findChildren(QLabel)] and not panel.findChildren(QPushButton)
+    # Stage 7B.2: "Supplier analysis" is a real section now. Without a service it is empty and says so; it is never a placeholder.
+    suppliers = page.sections["suppliers"]
+    assert isinstance(suppliers, SupplierSection) and suppliers is page.suppliers and not suppliers.isVisible()
+    assert not suppliers.connected and suppliers.status_label.text() == "This section is not connected to the service."
+    assert PLACEHOLDER_NAME not in [l.text() for l in suppliers.findChildren(QLabel)]
+    page.show_section("suppliers")
+    assert page.current_section == "suppliers" and suppliers.isVisible() and not page.sections["attention"].isVisible()
+    assert suppliers.requests_started == 0 and suppliers.table.rowCount() == 0           # nothing is loaded or invented without a service
+    # Stage 7B.3: "Follow-up" is a real section too, empty and honest without a service.
+    follow_up = page.sections["follow_up"]
+    assert isinstance(follow_up, FollowUpSection) and follow_up is page.follow_up and not follow_up.isVisible()
+    assert not follow_up.connected and follow_up.status_label.text() == "This section is not connected to the service."
+    assert PLACEHOLDER_NAME not in [l.text() for l in follow_up.findChildren(QLabel)]
+    page.show_section("follow_up")
+    assert page.current_section == "follow_up" and follow_up.isVisible() and not suppliers.isVisible()
+    assert follow_up.requests_started == 0 and follow_up.people_table.rowCount() == 0
+    # Stage 7B.4: "All purchase orders" is a real section too, so no placeholder is left on the page.
+    orders = page.sections["orders"]
+    assert isinstance(orders, OrdersSection) and orders is page.orders and not orders.isVisible()
+    assert not orders.connected and orders.status_label.text() == "This section is not connected to the service."
+    assert PLACEHOLDER_NAME not in [l.text() for l in orders.findChildren(QLabel)]
+    page.show_section("orders")
+    assert page.current_section == "orders" and orders.isVisible() and not follow_up.isVisible()
+    assert orders.requests_started == 0 and orders.table.rowCount() == 0
+    for widget in page.sections.values():
+        assert PLACEHOLDER_NAME not in [l.text() for l in widget.findChildren(QLabel)]
+    # Stage 7C: the three date-based views are filtered versions of the orders list; receipt tracking is an honest "not available"
+    for key, filters in (("scheduled", {"group": "open", "schedule": "on_time", "sort": "expected_date", "direction": "asc"}),
+                         ("passed", {"group": "open", "schedule": "passed", "sort": "expected_date", "direction": "asc"}),
+                         ("older", {"group": "open", "age": "over_3", "sort": "order_date", "direction": "asc"})):
+        view = page.sections[key]
+        assert isinstance(view, OrdersSection) and view is not orders and not view.connected and view.requests_started == 0
+        current = view.current_filters()
+        assert {k: current[k] for k in filters} == filters
+    receipts = page.sections["receipts"]
+    assert isinstance(receipts, NemDelaysSection) and receipts.requests_started == 0
     page.show_section("attention")
-    assert page.sections["attention"].isVisible() and page.sections["orders"].isHidden()
+    assert page.sections["attention"].isVisible() and page.sections["orders"].isHidden() and suppliers.isHidden()
     page.show_section("nonsense")
     assert page.current_section == "attention"
 
@@ -109,7 +144,7 @@ def test_labels_are_plain_text_and_the_page_has_the_interface_the_window_expects
 
 
 # ---- no data access ---------------------------------------------------------------------------------------------------------------------
-def test_only_the_attention_section_module_talks_to_the_service_and_only_through_two_read_only_calls():
+def test_only_the_two_section_modules_talk_to_the_service_each_through_its_own_read_only_calls():
     page_src = (ROOT / "desktop/ui/purchase_analytics_page.py").read_text()
     for banned in ("httpx", "get_intelligence", "get_purchase", "list_purchases", "list_intelligence", ".submit("):
         assert banned not in page_src, banned
@@ -118,7 +153,21 @@ def test_only_the_attention_section_module_talks_to_the_service_and_only_through
                    "list_intelligence_late"):
         assert banned not in section_src, banned
     assert set(re.findall(r"self\._api\.(\w+)", section_src)) == {"get_intelligence_attention", "list_intelligence_follow_up"}
-    for src in (page_src, section_src):
+    supplier_src = (ROOT / "desktop/ui/supplier_section.py").read_text()                       # Stage 7B.2: its own explicit allowlist
+    for banned in ("httpx", "get_purchase", "get_intelligence", "list_intelligence_late", "list_intelligence_follow_up",
+                   "_request(", ".post(", ".put(", ".patch(", ".delete("):
+        assert banned not in supplier_src, banned
+    assert set(re.findall(r"self\._api\.(\w+)", supplier_src)) == {"list_intelligence_suppliers", "list_purchases"}
+    follow_src = (ROOT / "desktop/ui/follow_up_section.py").read_text()                        # Stage 7B.3: its own explicit allowlist
+    for banned in ("httpx", "get_purchase", "get_intelligence", "list_purchases", "list_intelligence_late", "list_intelligence_suppliers",
+                   "_request(", ".post(", ".put(", ".patch(", ".delete("):
+        assert banned not in follow_src, banned
+    assert set(re.findall(r"self\._api\.(\w+)", follow_src)) == {"list_intelligence_follow_up_people", "list_intelligence_follow_up"}
+    orders_src = (ROOT / "desktop/ui/orders_section.py").read_text()                           # Stage 7B.4: its own explicit allowlist
+    for banned in ("httpx", "get_intelligence", "list_intelligence", "_request(", ".post(", ".put(", ".patch(", ".delete("):
+        assert banned not in orders_src, banned
+    assert set(re.findall(r"self\._api\.(\w+)", orders_src)) == {"get_purchase_options", "list_purchases", "get_purchase"}
+    for src in (page_src, section_src, supplier_src, follow_src, orders_src):
         assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", src)                    # colours only from tokens
 
 
@@ -163,8 +212,8 @@ def page_in_window(qtbot, width, height, name="light"):
 
 
 @pytest.mark.parametrize("width,height,rail,kpi_cols,panel_cols", [
-    (780, 560, True, 3, 1), (899, 700, True, 3, 1), (900, 700, False, 3, 1), (1000, 700, False, 3, 1),
-    (1280, 800, False, 5, 2), (1920, 1000, False, 5, 2)])
+    (780, 560, True, 2, 1), (899, 700, True, 2, 1), (900, 700, False, 2, 1), (1000, 700, False, 2, 1),
+    (1280, 800, False, 4, 1), (1920, 1000, False, 5, 2)])
 def test_layout_at_the_approved_widths(qtbot, width, height, rail, kpi_cols, panel_cols):
     w, runner = page_in_window(qtbot, width, height)
     try:
@@ -179,11 +228,10 @@ def test_layout_at_the_approved_widths(qtbot, width, height, rail, kpi_cols, pan
             left = widget.mapTo(vp, widget.rect().topLeft()).x()
             right = widget.mapTo(vp, widget.rect().topRight()).x()
             assert left >= 0 and right <= vp.width(), (widget, left, right, vp.width())
-        if kpi_cols == 3:
-            rows = sorted({c.geometry().top() for c in page.cards.values()})
-            assert len(rows) == 2 and [c.geometry().top() for c in page.cards.values()].count(rows[0]) == 3      # 3 + 2
-        else:
-            assert len({c.geometry().top() for c in page.cards.values()}) == 1                                      # one row of five
+        # the five cards wrap into rows of kpi_cols (the section list takes some width, so narrower windows get fewer columns)
+        tops = [c.geometry().top() for c in page.cards.values()]
+        rows = sorted(set(tops))
+        assert len(rows) == -(-5 // kpi_cols) and tops.count(rows[0]) == kpi_cols
         approval, rfq, table = page.panels["approval"], page.panels["rfq"], page.panels["table"]
         if panel_cols == 2:
             assert approval.geometry().top() == rfq.geometry().top() and rfq.geometry().left() > approval.geometry().left()

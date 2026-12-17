@@ -237,6 +237,30 @@ class FollowUpOut(BaseModel):
     items: list[FollowUpItem]
 
 
+class FollowUpPerson(BaseModel):
+    buyer: Ref | None
+    buyer_note: str | None
+    orders: int
+    rule_counts: dict[str, int]
+    oldest_days: int | None
+    suppliers: int
+    contact_details: Source
+
+
+class FollowUpPeopleOut(BaseModel):
+    meta: Meta
+    provenance: dict[str, str]
+    unavailable: list[Unavailable]
+    total: int
+    orders_needing_follow_up: int
+    page: int
+    page_size: int
+    pages: int
+    thresholds: Thresholds
+    age_note: str
+    items: list[FollowUpPerson]
+
+
 class AgeBucket(BaseModel):
     bucket: str
     min_days: int
@@ -351,6 +375,20 @@ def follow_up(request: Request, response: Response, rule: RuleName | None = None
     data = ix.follow_up(snap.orders, today, ix.OrderFilter(supplier_id, user_id, unassigned), rule=rule, page=page,
                         page_size=page_size, url_for=_url(request))
     return {**common, **data, "page": page, "page_size": page_size, "pages": -(-data["total"] // page_size)}
+
+
+@router.get("/follow-up/people", response_model=FollowUpPeopleOut)
+def follow_up_people(response: Response, page: int = Query(1, ge=1, le=100_000),
+                     page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+                     principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session),
+                     now: datetime = Depends(get_now), cache: OrderCache = Depends(get_order_cache)) -> dict:
+    response.headers.update(_NO_STORE)
+    snap = _snapshot(session, principal, now, cache)
+    common, today = _common(snap, now, {"buyer": "Odoo source (names only)", "orders": "Calculated", "rule_counts": "Calculated or Estimated",
+                                        "oldest_days": "Calculated or Estimated", "contact_details": ix.SRC_NA})
+    data = ix.follow_up_people(snap.orders, today, page=page, page_size=page_size)
+    return {**common, **data, "page": page, "page_size": page_size, "pages": -(-data["total"] // page_size),
+            "thresholds": {"approval_days": ix.APPROVAL_AGE_DAYS, "rfq_days": ix.RFQ_AGE_DAYS}, "age_note": ix.AGE_ESTIMATE_NOTE}
 
 
 @router.get("/attention", response_model=AttentionOut)

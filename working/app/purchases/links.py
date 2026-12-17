@@ -23,3 +23,19 @@ def build_purchase_url(base: str | None, record_id: object) -> str | None:
     except ConfigError:
         return None
     return f"{clean}/web#id={record_id}&model={MODEL}&view_type=form"
+
+
+RECEIPT_MODEL = "stock.picking"
+
+
+def build_receipt_url(base: str | None, record_id: object) -> str | None:
+    """The Odoo 17 record URL of one goods receipt: ``<base>/web#id=<id>&model=stock.picking&view_type=form``.
+
+    Same rules as ``build_purchase_url``: only a validated positive integer id, the fixed model and the configured base."""
+    if base is None or not valid_record_id(record_id):
+        return None
+    try:
+        clean = validate_web_link_base(base)
+    except ConfigError:
+        return None
+    return f"{clean}/web#id={record_id}&model={RECEIPT_MODEL}&view_type=form"

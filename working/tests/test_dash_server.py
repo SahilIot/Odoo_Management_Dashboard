@@ -39,8 +39,13 @@ PURCHASE_ROUTES = {"/purchases", "/purchases/summary", "/purchases/status-distri
 # Stage 6A: read-only Purchase Intelligence (GET only; see tests/test_purchase_intelligence.py)
 PURCHASE_ROUTES |= {"/purchases/intelligence/overview", "/purchases/intelligence/late", "/purchases/intelligence/suppliers",
                     "/purchases/intelligence/follow-up"}
+# Stage 7B.3: which buyers have orders needing follow-up (GET only; see tests/test_purchase_follow_up_people.py)
+PURCHASE_ROUTES |= {"/purchases/intelligence/follow-up/people"}
 # Stage 7B.1c: estimated approval / RFQ ageing (GET only; see tests/test_purchase_attention.py)
 PURCHASE_ROUTES |= {"/purchases/intelligence/attention"}
+# Delayed Goods Receipts (GET only; see tests/test_purchase_receipts.py)
+PURCHASE_ROUTES |= {"/purchases/receipts", "/purchases/receipts/summary", "/purchases/receipts/options", "/purchases/receipts/{receipt_id}",
+                    "/purchases/receipts/nem-delayed"}
 
 
 def test_server_app_has_only_health_auth_admin_purchase_routes_plus_docs_in_development():

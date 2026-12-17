@@ -288,11 +288,70 @@ def test_server_side_paging(qtbot, env, make, monkeypatch):
 def test_changing_the_filter_returns_to_page_one(qtbot, env, make, monkeypatch):
     monkeypatch.setattr(at, "PAGE_SIZE", 2)
     s = load(qtbot, make(env))
+    assert column(s, 0) == ORDER_OF_NUMBERS[:2] and s.proxy.count(FOLLOW_UP) == 1
     s.next_button.click()
-    qtbot.waitUntil(lambda: s.page == 2 and s.table.rowCount() == 2, timeout=8000)
+    # wait for page 2's OWN records (not the page-1 rows still on screen) and for its request to be recorded
+    qtbot.waitUntil(lambda: column(s, 0) == ORDER_OF_NUMBERS[2:4] and s.proxy.count(FOLLOW_UP) == 2, timeout=8000)
+    assert s.page == 2 and s.proxy.params(FOLLOW_UP)[-1] == {"page": "2", "page_size": "2"}
     s.select_rule("expected_date_passed")
-    qtbot.waitUntil(lambda: s.page == 1 and column(s, 0) == ["P004", "P013"], timeout=8000)
-    assert s.proxy.params(FOLLOW_UP)[-1]["page"] == "1"
+    # the filtered request is recorded AND its answer is on screen: the rows differ from the page-2 rows shown a moment ago
+    qtbot.waitUntil(lambda: s.proxy.count(FOLLOW_UP) == 3 and column(s, 0) == ["P004", "P013"], timeout=8000)
+    assert s.page == 1 and s.rule == "expected_date_passed" and s.total == 4
+    assert s.page_label.text() == "Page 1 of 2  |  4 order(s)"
+    assert s.proxy.params(FOLLOW_UP) == [{"page": "1", "page_size": "2"}, {"page": "2", "page_size": "2"},
+                                         {"page": "1", "page_size": "2", "rule": "expected_date_passed"}]
+
+
+def test_a_slow_old_page_answer_cannot_overwrite_the_newer_filtered_results(qtbot, env, make, runner, monkeypatch):
+    """The page-2 answer is held back (inside the proxy's per-response ``override`` hook, because ``Proxy.gate`` holds every request on a
+    path) until the filtered answer is already on screen; when it is finally delivered it must be ignored."""
+    import threading
+    monkeypatch.setattr(at, "PAGE_SIZE", 2)
+    proxy = Proxy(env)
+    release = threading.Event()
+
+    def hold_page_two(body):                                       # runs in the worker thread, after the real answer was computed
+        if body["page"] == 2:
+            release.wait(8)
+        return body
+    proxy.override[FOLLOW_UP] = hold_page_two
+    s = load(qtbot, make(env, proxy))
+    try:
+        s.next_button.click()
+        qtbot.waitUntil(lambda: proxy.count(FOLLOW_UP) == 2, timeout=8000)             # page 2 was requested; its answer is held
+        s.select_rule("approval_over_7_days")
+        qtbot.waitUntil(lambda: column(s, 0) == ["P010"] and s.total == 1, timeout=8000)
+        assert runner.pending == 1 and not release.is_set()                           # the old page-2 answer has not been delivered yet
+        assert proxy.params(FOLLOW_UP)[1:] == [{"page": "2", "page_size": "2"},
+                                               {"page": "1", "page_size": "2", "rule": "approval_over_7_days"}]
+        release.set()
+        qtbot.waitUntil(lambda: runner.pending == 0, timeout=8000)                    # the old answer has now been delivered
+        assert column(s, 0) == ["P010"] and s.page == 1 and s.pages == 1 and s.total == 1 and s.rule == "approval_over_7_days"
+        assert s.page_label.text() == "Page 1 of 1  |  1 order(s)" and not s.table_message.isVisible()
+        assert not s.prev_button.isEnabled() and not s.next_button.isEnabled() and s.cards["approval_over_7_days"].selected
+    finally:
+        release.set()
+
+
+def test_with_both_answers_held_the_filtered_results_win_whichever_answer_arrives_first(qtbot, env, make, runner, monkeypatch):
+    """``Proxy.gate`` holds every request on a path, so both answers are released together and may arrive in either order."""
+    import threading
+    monkeypatch.setattr(at, "PAGE_SIZE", 2)
+    proxy = Proxy(env)
+    s = load(qtbot, make(env, proxy))
+    gate = proxy.gate[FOLLOW_UP] = threading.Event()
+    try:
+        s.next_button.click()
+        qtbot.waitUntil(lambda: proxy.count(FOLLOW_UP) == 2, timeout=8000)
+        s.select_rule("approval_over_7_days")
+        qtbot.waitUntil(lambda: proxy.count(FOLLOW_UP) == 3, timeout=8000)
+        assert runner.pending == 2 and column(s, 0) == ORDER_OF_NUMBERS[:2]               # nothing has been answered yet
+        gate.set()
+        qtbot.waitUntil(lambda: runner.pending == 0, timeout=8000)
+        assert column(s, 0) == ["P010"] and s.page == 1 and s.total == 1 and s.rule == "approval_over_7_days"
+        assert not s.table_message.isVisible() and s.page_label.text() == "Page 1 of 1  |  1 order(s)"
+    finally:
+        gate.set()
 
 
 # ======================================================================== empty, error, expired, stale answers

@@ -14,6 +14,8 @@ from desktop.api.errors import UnexpectedResponse
 from desktop.api.models import _mapping, _need
 
 PURCHASE_MODEL = "purchase.order"
+RECEIPT_MODEL = "stock.picking"
+LINKABLE_MODELS = (PURCHASE_MODEL, RECEIPT_MODEL)       # the only record types the desktop will ever open in the source system
 MAX_ID = 2_147_483_647
 LINK_UNAVAILABLE_TEXT = "This link could not be verified, so it is disabled."
 
@@ -22,8 +24,10 @@ def _is_id(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MAX_ID
 
 
-def validate_record_link(url: Any, record_id: Any, base: Any) -> str | None:
-    """The URL if it is exactly the purchase form link for ``record_id`` on ``base``; otherwise None."""
+def validate_record_link(url: Any, record_id: Any, base: Any, model: str = PURCHASE_MODEL) -> str | None:
+    """The URL if it is exactly the form link of ``model`` (default: purchase.order) for ``record_id`` on ``base``; otherwise None."""
+    if model not in LINKABLE_MODELS:
+        return None
     if not (isinstance(url, str) and isinstance(base, str) and _is_id(record_id)) or len(url) > 400 or len(base) > 200:
         return None
     if any(ch.isspace() or ord(ch) < 33 or ord(ch) > 126 for ch in url + base):
@@ -39,7 +43,7 @@ def validate_record_link(url: Any, record_id: Any, base: Any) -> str | None:
         return None
     if (link.scheme, (link.hostname or "").lower(), link_port) != (root.scheme, root.hostname.lower(), root_port):
         return None
-    if link.path != "/web" or link.query != "" or link.fragment != f"id={record_id}&model={PURCHASE_MODEL}&view_type=form":
+    if link.path != "/web" or link.query != "" or link.fragment != f"id={record_id}&model={model}&view_type=form":
         return None
     return url
 

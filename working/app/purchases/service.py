@@ -7,7 +7,7 @@ and SQLite. Nothing here writes, contacts Odoo or reads any field other than the
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Iterable, Sequence
 
@@ -58,6 +58,42 @@ class Filters:
     date_field: str = "order"
     date_from: date | None = None
     date_to: date | None = None
+    # Stage 7C: derived from the approved order date / expected date only. ``today`` is the business date (Asia/Kolkata).
+    age: str | None = None             # within_3 | over_3 | over_7 | over_15  (whole days since the ORDER date)
+    schedule: str | None = None        # on_time | approaching | passed | none  (confirmed open orders only)
+    today: date | None = None
+
+
+AGE_FILTERS = ("within_3", "over_3", "over_7", "over_15")
+SCHEDULE_FILTERS = ("on_time", "approaching", "passed", "none")
+APPROACHING_DAYS = 3
+
+
+def _ist_date(value: datetime | None) -> date | None:
+    from app.purchases.intelligence import business_date   # the one definition of the business day (imported late: it imports this module)
+    return business_date(value)
+
+
+def _age_matches(o: Order, age: str, today: date) -> bool:
+    placed = _ist_date(o.date_order)
+    if placed is None:
+        return False                                      # no order date: the age is unknown, so no age filter matches
+    days = (today - placed).days
+    if days < 0:
+        return False                                      # an order date in the future has no age yet
+    return {"within_3": days <= 3, "over_3": days > 3, "over_7": days > 7, "over_15": days > 15}[age]
+
+
+def _schedule_matches(o: Order, schedule: str, today: date) -> bool:
+    if o.state != "purchase":                             # only confirmed open orders have a delivery schedule to monitor
+        return False
+    planned = _ist_date(o.date_planned)
+    if schedule == "none":
+        return planned is None
+    if planned is None:
+        return False
+    ahead = (planned - today).days
+    return {"on_time": ahead >= 0, "approaching": 0 <= ahead <= APPROACHING_DAYS, "passed": ahead < 0}[schedule]
 
 
 def _text(value) -> str | None:
@@ -164,6 +200,11 @@ def _matches(o: Order, f: Filters) -> bool:
         return False
     if f.user_id is not None and (o.responsible is None or o.responsible[0] != f.user_id):
         return False
+    if f.age is not None and (f.today is None or f.age not in AGE_FILTERS or not _age_matches(o, f.age, f.today)):
+        return False
+    if f.schedule is not None and (f.today is None or f.schedule not in SCHEDULE_FILTERS
+                                   or not _schedule_matches(o, f.schedule, f.today)):
+        return False
     if f.date_from or f.date_to:
         when = rules.to_date(o.date_order if f.date_field == "order" else o.date_planned)
         if when is None or (f.date_from and when < f.date_from) or (f.date_to and when > f.date_to):
@@ -175,11 +216,43 @@ def _sort_key(o: Order):
     return (o.date_order.timestamp() if o.date_order else float("-inf"), o.id)
 
 
-def list_orders(orders: Sequence[Order], f: Filters, *, page: int, page_size: int) -> tuple[list[Order], int]:
-    """Filtered, newest order date first (missing dates last), then highest id. Returns (page items, total matches)."""
-    matched = sorted((o for o in orders if _matches(o, f)), key=_sort_key, reverse=True)
+SORT_FIELDS = ("order_date", "expected_date", "number", "supplier", "buyer", "status", "last_updated")
+SORT_DIRECTIONS = ("asc", "desc")
+
+
+def _sort_value(o: Order, field: str):
+    """The value an order is sorted by, or None when it has none (such orders always come last, in either direction)."""
+    if field == "order_date":
+        return o.date_order.timestamp() if o.date_order else None
+    if field == "expected_date":
+        return o.date_planned.timestamp() if o.date_planned else None
+    if field == "last_updated":
+        return o.write_date.timestamp() if o.write_date else None
+    if field == "number":
+        return o.number.casefold() if o.number else None
+    if field == "supplier":
+        return o.supplier[1].casefold() if o.supplier else None
+    if field == "buyer":
+        return o.responsible[1].casefold() if o.responsible else None
+    return rules.STATE_LABELS.get(o.state, "Other").casefold() if o.state else None
+
+
+def list_orders(orders: Sequence[Order], f: Filters, *, page: int, page_size: int, sort: str = "order_date",
+                direction: str = "desc") -> tuple[list[Order], int]:
+    """Filtered and sorted (default: newest order date first, missing dates last, then highest id). Returns (page items, total matches).
+
+    ``sort`` and ``direction`` are whitelisted by the caller; an unknown value falls back to the default. Orders without a value for the
+    sort field are always last, whatever the direction; ties are broken by id in the same direction.
+    """
+    field = sort if sort in SORT_FIELDS else "order_date"
+    descending = direction != "asc"
+    matched = [o for o in orders if _matches(o, f)]
+    present = sorted((o for o in matched if _sort_value(o, field) is not None), key=lambda o: (_sort_value(o, field), o.id),
+                     reverse=descending)
+    missing = sorted((o for o in matched if _sort_value(o, field) is None), key=lambda o: o.id, reverse=descending)
+    ordered = present + missing
     start = (page - 1) * page_size
-    return matched[start:start + page_size], len(matched)
+    return ordered[start:start + page_size], len(ordered)
 
 
 def options(orders: Iterable[Order]) -> dict:

@@ -314,3 +314,36 @@ def follow_up(orders: Sequence[Order], today: date, flt: OrderFilter, *, rule: s
                                          "supplier_contact": SRC_NA}})
     return {"total": len(matched), "items": items, "rule_counts": counts, "not_assessable": not_assessable,
             "thresholds": {"approval_days": APPROVAL_AGE_DAYS, "rfq_days": RFQ_AGE_DAYS}, "age_note": AGE_ESTIMATE_NOTE}
+
+
+def follow_up_people(orders: Sequence[Order], today: date, *, page: int, page_size: int) -> dict:
+    """Who has orders needing follow-up: one row per responsible buyer (and one for orders with no buyer).
+
+    Only the reasons of ``_reasons`` are used (the same rules as the follow-up list), so nothing new is inferred. Buyers are
+    the names stored in the cache; no contact details exist in the approved data, so none are returned.
+    """
+    groups: dict[int | None, dict] = {}
+    for o in orders:
+        reasons, _ = _reasons(o, today)
+        if not reasons:
+            continue
+        bid = o.responsible[0] if o.responsible else None
+        g = groups.setdefault(bid, {"buyer": _pair(o.responsible), "orders": 0, "rule_counts": {r: 0 for r in RULES},
+                                    "oldest_days": None, "suppliers": set()})
+        g["orders"] += 1
+        for r in reasons:
+            g["rule_counts"][r["rule"]] += 1
+            if r["days"] is not None and (g["oldest_days"] is None or r["days"] > g["oldest_days"]):
+                g["oldest_days"] = r["days"]
+        g["suppliers"].add(o.supplier[0] if o.supplier else None)
+    rows = []
+    for g in groups.values():
+        rows.append({"buyer": g["buyer"], "buyer_note": None if g["buyer"] else "No responsible buyer assigned in Odoo.",
+                     "orders": g["orders"], "rule_counts": g["rule_counts"], "oldest_days": g["oldest_days"],
+                     "suppliers": len(g["suppliers"] - {None}),
+                     "contact_details": SRC_NA})
+    rows.sort(key=lambda r: (r["buyer"] is None, -r["orders"], r["buyer"]["name"].casefold() if r["buyer"] else "",
+                             r["buyer"]["id"] if r["buyer"] else 0))
+    start = (page - 1) * page_size
+    return {"total": len(rows), "orders_needing_follow_up": sum(r["orders"] for r in rows),
+            "items": rows[start:start + page_size]}

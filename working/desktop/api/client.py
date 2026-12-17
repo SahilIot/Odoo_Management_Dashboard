@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from desktop.api import attention_models, intelligence_models, models, purchase_models
+from desktop.api import attention_models, intelligence_models, models, nem_models, purchase_models, receipt_models
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
 from desktop.config import DEFAULT_BACKEND_URL, BackendUrlError, is_loopback_host, validate_backend_url
@@ -23,6 +23,10 @@ CONNECT_TIMEOUT = 3.0
 READ_TIMEOUT = 10.0
 MAX_RESPONSE_BYTES = 2_000_000
 MAX_PAGE_SIZE = 200
+RECEIPT_MAX_PAGE_SIZE = 100
+RECEIPT_STATES = ("open", "draft", "waiting", "confirmed", "assigned", "done", "cancel")
+RECEIPT_SORT_FIELDS = ("delay_count", "scheduled_date", "number", "supplier", "state", "purchase_order", "responsible")
+PURCHASE_SORT_FIELDS = ("order_date", "expected_date", "number", "supplier", "buyer", "status", "last_updated")
 
 
 def make_http_client() -> httpx.Client:
@@ -163,16 +167,28 @@ class ApiClient:
     def list_purchases(self, *, search: str | None = None, group: str | None = None, supplier_id: int | None = None,
                        user_id: int | None = None, unassigned: bool = False, date_field: str = "order",
                        date_from: str | None = None, date_to: str | None = None, page: int = 1,
-                       page_size: int = 25) -> purchase_models.PurchaseListing:
+                       page_size: int = 25, sort: str | None = None, direction: str | None = None,
+                       age: str | None = None, schedule: str | None = None) -> purchase_models.PurchaseListing:
         def is_count(v) -> bool:
             return type(v) is int and v >= 1
 
-        if (not is_count(page) or not (is_count(page_size) and page_size <= MAX_PAGE_SIZE) or date_field not in ("order", "expected")
+        if (not is_count(page) or not (is_count(page_size) and page_size <= RECEIPT_MAX_PAGE_SIZE) or date_field not in ("order", "expected")
                 or (supplier_id is not None and not is_count(supplier_id)) or (user_id is not None and not is_count(user_id))
                 or not isinstance(unassigned, bool) or (search is not None and (not isinstance(search, str) or len(search) > 64))
-                or group not in (None, "draft", "pending_approval", "confirmed", "cancelled", "open", "closed")):
+                or group not in (None, "draft", "pending_approval", "confirmed", "cancelled", "open", "closed")
+                or sort not in (None, *PURCHASE_SORT_FIELDS) or direction not in (None, "asc", "desc")
+                or age not in (None, "within_3", "over_3", "over_7", "over_15")
+                or schedule not in (None, "on_time", "approaching", "passed", "none")):
             raise RejectedRequest()
         params: dict[str, Any] = {"page": page, "page_size": page_size, "date_field": date_field}
+        if sort is not None:
+            params["sort"] = sort
+        if direction is not None:
+            params["direction"] = direction
+        if age is not None:
+            params["age"] = age
+        if schedule is not None:
+            params["schedule"] = schedule
         for key, value in (("search", search or None), ("group", group), ("supplier_id", supplier_id), ("user_id", user_id),
                            ("date_from", date_from), ("date_to", date_to)):
             if value is not None:
@@ -180,6 +196,58 @@ class ApiClient:
         if unassigned:
             params["unassigned"] = "true"
         return purchase_models.parse_listing(self._request("GET", "/purchases", params=params))
+
+    def get_purchase(self, order_id: int, *, link_base: str | None = None) -> purchase_models.PurchaseRow:
+        """One purchase order (read-only). ``link_base`` is the validated web address reported by the listing."""
+        if type(order_id) is not int or not 1 <= order_id <= 2_147_483_647:
+            raise RejectedRequest()
+        return purchase_models.parse_row(self._request("GET", f"/purchases/{order_id}"), link_base)
+
+    # ---- delayed goods receipts (read-only; Delay Count > 5 receipts, from the synchronised cache) ----------------------------
+    def get_receipt_summary(self, *, view: str = "open", state: str | None = None) -> receipt_models.ReceiptSummary:
+        if view not in receipt_models.VIEWS or state not in (None, *RECEIPT_STATES):
+            raise RejectedRequest()
+        params: dict[str, Any] = {"view": view}
+        if state is not None:
+            params["state"] = state
+        return receipt_models.parse_summary(self._request("GET", "/purchases/receipts/summary", params=params))
+
+    def get_receipt_options(self) -> receipt_models.ReceiptOptions:
+        return receipt_models.parse_options(self._request("GET", "/purchases/receipts/options"))
+
+    def list_receipts(self, *, view: str = "open", min_delay: int = 5, level: str | None = None, state: str | None = None, supplier_id: int | None = None,
+                      scheduled_from: str | None = None, scheduled_to: str | None = None, purchase_id: int | None = None,
+                      purchase_order: str | None = None, search: str | None = None, sort: str | None = None, direction: str | None = None,
+                      page: int = 1, page_size: int = 25) -> receipt_models.ReceiptPage:
+        def is_count(v) -> bool:
+            return type(v) is int and v >= 1
+
+        if (min_delay not in (5, 10, 15) or type(min_delay) is not int or level not in (None, *receipt_models.LEVELS)
+                or state not in (None, *RECEIPT_STATES) or view not in receipt_models.VIEWS
+                or (supplier_id is not None and not is_count(supplier_id)) or (purchase_id is not None and not is_count(purchase_id))
+                or not is_count(page) or not (is_count(page_size) and page_size <= RECEIPT_MAX_PAGE_SIZE)
+                or sort not in (None, *RECEIPT_SORT_FIELDS) or direction not in (None, "asc", "desc")
+                or any(v is not None and (not isinstance(v, str) or len(v) > 64) for v in (purchase_order, search))
+                or any(v is not None and (not isinstance(v, str) or len(v) != 10) for v in (scheduled_from, scheduled_to))):
+            raise RejectedRequest()
+        params: dict[str, Any] = {"view": view, "min_delay": min_delay, "page": page, "page_size": page_size}
+        for key, value in (("level", level), ("state", state), ("supplier_id", supplier_id), ("scheduled_from", scheduled_from),
+                           ("scheduled_to", scheduled_to), ("purchase_id", purchase_id), ("purchase_order", purchase_order or None),
+                           ("search", search or None), ("sort", sort), ("direction", direction)):
+            if value is not None:
+                params[key] = value
+        return receipt_models.parse_page(self._request("GET", "/purchases/receipts", params=params))
+
+    def list_nem_delays(self, *, page: int = 1, page_size: int = 25) -> nem_models.NemPage:
+        """PO Receipt NEM receipts with Delay Count 5 or more (read-only, one GET)."""
+        if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
+            raise RejectedRequest()
+        return nem_models.parse_nem_page(self._request("GET", "/purchases/receipts/nem-delayed", params={"page": page, "page_size": page_size}))
+
+    def get_receipt(self, receipt_id: int) -> receipt_models.ReceiptDetail:
+        if type(receipt_id) is not int or not 1 <= receipt_id <= 2_147_483_647:
+            raise RejectedRequest()
+        return receipt_models.parse_detail(self._request("GET", f"/purchases/receipts/{receipt_id}"))
 
     # ---- purchase intelligence (read-only; Stage 6A endpoints) ----------------------------------------------------
     def get_intelligence_overview(self) -> intelligence_models.Overview:
@@ -219,6 +287,10 @@ class ApiClient:
     def list_intelligence_suppliers(self, *, page: int = 1, page_size: int = 50) -> intelligence_models.SuppliersListing:
         params = self._intel_params(page=page, page_size=page_size)
         return intelligence_models.parse_suppliers(self._request("GET", "/purchases/intelligence/suppliers", params=params))
+
+    def list_intelligence_follow_up_people(self, *, page: int = 1, page_size: int = 25) -> intelligence_models.FollowUpPeople:
+        params = self._intel_params(page=page, page_size=page_size)
+        return intelligence_models.parse_follow_up_people(self._request("GET", "/purchases/intelligence/follow-up/people", params=params))
 
     def list_intelligence_follow_up(self, *, link_base: str | None, rule: str | None = None, supplier_id: int | None = None,
                                     user_id: int | None = None, unassigned: bool = False, page: int = 1,

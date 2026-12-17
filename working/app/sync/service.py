@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core import log as safe_log
 from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL,
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
-from app.sync.approved_fields import ALLOWED_MODELS, APPROVED_FIELDS
+from app.sync.approved_fields import SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_MODELS as ALLOWED_MODELS
 from app.sync.odoo_provider import validate_approved_fields
 from app.sync.provider import ProviderError, RecordProvider
 
@@ -44,6 +44,7 @@ class SyncResult:
     records_inserted: int
     records_updated: int
     error_code: str | None = None
+    error_message: str | None = None
 
 
 def _utcnow() -> datetime:
@@ -154,7 +155,7 @@ class SyncService:
                            error_type=error_type, pages=counts["pages_fetched"], seen=counts["records_seen"],
                            inserted=counts["records_inserted"], updated=counts["records_updated"],
                            duration_ms=safe_log.elapsed_ms(t0) if t0 is not None else None)
-        return SyncResult(run_id, model, mode, STATUS_FAILED, **counts, error_code=code)
+        return SyncResult(run_id, model, mode, STATUS_FAILED, **counts, error_code=code, error_message=message)
 
     def _store_catalog(self, model: str, catalog) -> None:
         now = self._clock()

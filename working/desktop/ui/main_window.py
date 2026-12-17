@@ -21,7 +21,7 @@ from desktop.workers import TaskRunner
 
 # Which Purchase page the window builds: "analytics" (Stage 7B.1b frame) or "stage7a" (the working Stage 7A page, the fallback).
 # Rollback to Stage 7A is changing this one value. The Stage 7A page keeps its own colours: use the Light theme with it.
-PURCHASE_PAGE_VARIANT = "stage7a"
+PURCHASE_PAGE_VARIANT = "analytics"
 PURCHASE_PAGE_VARIANTS = ("analytics", "stage7a")
 PAGE_MARGIN = (16, 12, 16, 12)
 

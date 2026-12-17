@@ -563,4 +563,4 @@ def test_the_new_desktop_code_is_read_only_and_never_touches_odoo_or_the_databas
             assert forbidden not in text, (rel, forbidden)
     client = (ROOT / "desktop/api/client.py").read_text()
     intel_part = client[client.index("purchase intelligence (read-only"):]
-    assert intel_part.count("self._request(\"GET\"") == 5 and "POST" not in intel_part and "PUT" not in intel_part
+    assert intel_part.count("self._request(\"GET\"") == 6 and "POST" not in intel_part and "PUT" not in intel_part

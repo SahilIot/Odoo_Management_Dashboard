@@ -348,6 +348,45 @@ def parse_follow_up(data: Any, validate_link) -> FollowUpListing:
                            _need(d, "age_note", str), tuple(parse_order(i, validate_link) for i in _list(d, "items", 100)))
 
 
+@dataclass(frozen=True)
+class FollowUpPerson:
+    buyer_id: int | None
+    buyer: str | None                  # None = orders with no responsible buyer
+    buyer_note: str | None
+    orders: int
+    rule_counts: dict
+    oldest_days: int | None
+    suppliers: int
+    contact_details: str               # "Unavailable": the approved data holds names only
+
+
+@dataclass(frozen=True)
+class FollowUpPeople:
+    meta: Meta
+    provenance: dict
+    unavailable: tuple[Unavailable, ...]
+    page: Page
+    orders_needing_follow_up: int
+    approval_days: int
+    rfq_days: int
+    age_note: str
+    items: tuple[FollowUpPerson, ...]
+
+
+def parse_follow_up_people(data: Any) -> FollowUpPeople:
+    d = _mapping(data)
+    th = _mapping(d.get("thresholds"))
+    rows = []
+    for r in _list(d, "items", 100):
+        r = _mapping(r)
+        rows.append(FollowUpPerson(_ref_id(r, "buyer"), _name(r, "buyer"), _need(r, "buyer_note", str, optional=True), _count(r, "orders"),
+                                   _counts(r, "rule_counts"), _opt_int(r, "oldest_days"), _count(r, "suppliers"),
+                                   _source(r, "contact_details")))
+    page = Page(_count(d, "total"), _need(d, "page", int), _need(d, "page_size", int), _count(d, "pages"))
+    return FollowUpPeople(parse_meta(d.get("meta")), _provenance(d), _unavailable(d), page, _count(d, "orders_needing_follow_up"),
+                          _count(th, "approval_days"), _count(th, "rfq_days"), _need(d, "age_note", str), tuple(rows))
+
+
 def link_validator(base: str | None) -> Callable[[Any, int], str | None]:
     """A checker that accepts a record link only if it is exactly the purchase form link on the backend-reported web base."""
     return lambda url, record_id: validate_record_link(url, record_id, base)

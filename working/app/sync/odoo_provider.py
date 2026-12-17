@@ -1,6 +1,7 @@
 """Read-only Odoo business-data client.
 
-It only ever issues the two read methods in ``READ_METHODS`` against the five allowed models, through an
+It only ever issues the two read methods in ``READ_METHODS`` against the allowed models (the five department models and,
+since the Delayed Goods Receipts approval, stock.picking and stock.move), through an
 injected transport (an object with ``call(model, method, args, kwargs)``). This module has no network
 code and no SQL. It is a separate client from the frozen connector used for the MCP server.
 """
@@ -10,8 +11,10 @@ import re
 from datetime import datetime
 from typing import Any, Protocol
 
-from app.sync.approved_fields import (ALLOWED_MODELS, APPROVED_FIELDS, FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS,
-                                      ID_AND_NAME_ONLY, TECHNICAL_FIELDS, restrict_relation_value)
+from app.sync.approved_fields import (FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, RECEIPT_DOMAIN_FILTERS,
+                                      SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY as ID_AND_NAME_ONLY,
+                                      SYNC_MODELS as ALLOWED_MODELS, TECHNICAL_FIELDS, restrict_relation_value)
+from app.sync.approved_fields import FIELD_NAME_LENGTH_LIMITS, MAX_DISPLAY_NAME_LENGTH
 from app.sync.provider import FieldInfo, Page, ProviderError
 
 READ_METHODS: frozenset[str] = frozenset({"fields_get", "search_read"})
@@ -130,6 +133,7 @@ class OdooReadOnlyProvider:
         else:
             order = ORDER_FULL
             domain = [["id", ">", after_id]] if after_id is not None else []
+        domain = [list(t) for t in RECEIPT_DOMAIN_FILTERS.get(model, [])] + domain      # receipts: incoming operations only
         wanted = list(dict.fromkeys(list(fields) + ["id"] + (["write_date"] if incremental else [])))
         rows = self._call(model, "search_read", [domain],
                           {"fields": wanted, "limit": limit + 1, "order": order})
@@ -179,7 +183,11 @@ def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
         raise _bad_request()
     if not isinstance(order, str) or order not in ALLOWED_ORDERS:
         raise _bad_request()
-    if not _valid_domain(args[0], order):
+    fixed = RECEIPT_DOMAIN_FILTERS.get(model, [])
+    domain = args[0]
+    if not isinstance(domain, list) or domain[:len(fixed)] != fixed:               # the model's fixed filter must lead, exactly
+        raise _bad_request()
+    if not _valid_domain(domain[len(fixed):], order):
         raise _bad_request()
 
 
@@ -201,6 +209,21 @@ def _valid_domain(domain: Any, order: str) -> bool:
             and isinstance(tie, list) and len(tie) == 3 and tie[:2] == ["id", ">"] and _plain_int(tie[2], 0))
 
 
+def _shape(value: object) -> str:
+    """The SHAPE of a value (types and lengths only, never the content) for an error message."""
+    def one(v: object) -> str:
+        if isinstance(v, str):
+            return f"text of {len(v)} characters"
+        if isinstance(v, bool):
+            return "boolean"
+        if isinstance(v, int):
+            return "whole number" + ("" if v > 0 else " that is not positive")
+        return type(v).__name__
+    if isinstance(value, (list, tuple)):
+        return f"a {type(value).__name__} of {len(value)}: " + ", ".join(one(v) for v in value[:4])
+    return "a " + one(value)
+
+
 def restrict_relations(model: str, row: dict) -> dict:
     """Keep each id-and-name-only relational field to ``[id, display name]`` (or empty); refuse anything else."""
     policy = ID_AND_NAME_ONLY.get(model)
@@ -210,9 +233,10 @@ def restrict_relations(model: str, row: dict) -> dict:
     for name in policy:
         if name in out:
             try:
-                out[name] = restrict_relation_value(out[name])
+                out[name] = restrict_relation_value(out[name], FIELD_NAME_LENGTH_LIMITS.get((model, name), MAX_DISPLAY_NAME_LENGTH))
             except ValueError:
-                raise ProviderError("bad_response", "Unexpected relational value in a record.") from None
+                raise ProviderError("bad_response", f"Unexpected relational value in field '{name}' of a {model} record: "
+                                    f"{_shape(out[name])}.") from None
     return out
 
 

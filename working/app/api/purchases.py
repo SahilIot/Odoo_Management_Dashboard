@@ -17,18 +17,24 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_now, get_session
 from app.api.purchase_access import require_purchase_access
 from app.api.purchase_intelligence import router as intelligence_router
+from app.api.purchase_receipts import router as receipts_router
 from app.auth.service import Principal
 from app.purchases import service
 from app.purchases.cache import OrderCache, get_order_cache
+from app.purchases.intelligence import business_today
 from app.purchases.links import LINK_NOT_CONFIGURED
 
 router = APIRouter(prefix="/purchases", tags=["purchases"])
 router.include_router(intelligence_router)     # /purchases/intelligence/... (cached, read-only analytics)
+router.include_router(receipts_router)         # /purchases/receipts/... (delayed goods receipts, cached, read-only)
 _NO_STORE = {"Cache-Control": "no-store"}
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 25
 StateName = Literal["draft", "sent", "to approve", "purchase", "done", "cancel"]
 GroupName = Literal["draft", "pending_approval", "confirmed", "cancelled", "open", "closed"]
+AgeName = Literal["within_3", "over_3", "over_7", "over_15"]
+ScheduleName = Literal["on_time", "approaching", "passed", "none"]
+SortName = Literal["order_date", "expected_date", "number", "supplier", "buyer", "status", "last_updated"]
 
 
 class Ref(BaseModel):
@@ -189,6 +195,8 @@ def list_orders(request: Request, response: Response,
                 user_id: int | None = Query(None, ge=1, le=2_147_483_647), unassigned: bool = False,
                 date_field: Literal["order", "expected"] = "order",
                 date_from: date | None = None, date_to: date | None = None,
+                sort: SortName = "order_date", direction: Literal["asc", "desc"] = "desc",
+                age: AgeName | None = None, schedule: ScheduleName | None = None,
                 page: int = Query(1, ge=1, le=100_000), page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
                 principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session),
                 now: datetime = Depends(get_now), cache: OrderCache = Depends(get_order_cache)) -> OrderPage:
@@ -197,10 +205,11 @@ def list_orders(request: Request, response: Response,
         raise HTTPException(status_code=422, detail="date_from must not be after date_to.")
     text = search.strip() if search else None
     filters = service.Filters(search=text or None, status=status, group=group, supplier_id=supplier_id, user_id=user_id,
-                              unassigned=unassigned, date_field=date_field, date_from=date_from, date_to=date_to)
+                              unassigned=unassigned, date_field=date_field, date_from=date_from, date_to=date_to,
+                              age=age, schedule=schedule, today=business_today(now))
     snap = cache.get(session, principal.scope, now)
     truncated = snap.truncated
-    items, total = service.list_orders(snap.orders, filters, page=page, page_size=page_size)
+    items, total = service.list_orders(snap.orders, filters, page=page, page_size=page_size, sort=sort, direction=direction)
     base = _base(request)
     return OrderPage(items=[OrderOut(**service.order_out(o, base)) for o in items], total=total, page=page,
                      page_size=page_size, pages=-(-total // page_size), link=_link(request), truncated=truncated,

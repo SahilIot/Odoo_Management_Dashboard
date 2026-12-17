@@ -228,6 +228,7 @@ class AttentionSection(QWidget, Themed):
         header.setStretchLastSection(True)
         for i in range(len(TABLE_HEADERS) - 1):
             header.setSectionResizeMode(i, QHeaderView.ResizeToContents)
+        self.table.cellClicked.connect(self._po_clicked)
         table_panel.body.addWidget(self.table)
         self.empty_state = EmptyState("Nothing to show", "", tokens)
         self.empty_state.hide()
@@ -412,12 +413,26 @@ class AttentionSection(QWidget, Themed):
             cells = [o.number or "No number", o.supplier or "No supplier", o.buyer or "Not assigned", o.state_label,
                      ist_date(o.order_date), o.expected_date or DASH, reasons_text(o)]
             for col_index, text in enumerate(cells):
+                if col_index == 0:
+                    from desktop.ui.purchase_detail import link_item
+                    t.setItem(row, 0, link_item(text, o.id, self.tokens))
+                    continue
                 item = QTableWidgetItem(text)
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 if col_index == len(cells) - 1:
                     item.setToolTip("\n\n".join(r.text for r in o.reasons))
                 t.setItem(row, col_index, item)
         t.resizeRowsToContents()
+
+
+    def _po_clicked(self, row: int, column: int) -> None:
+        """A click on the order number opens the order's detail window."""
+        if column != 0:
+            return
+        from desktop.ui.purchase_detail import order_id_at, show_purchase_detail
+        order_id = order_id_at(self.table, row)
+        if order_id is not None:
+            show_purchase_detail(self, order_id)
 
     # ---- filters and paging --------------------------------------------------------------------------------------------------
     def select_rule(self, rule: str | None) -> None:

@@ -13,6 +13,7 @@ from sqlalchemy import Select, false, select
 
 from app.auth.roles import Department, Role, readable_departments
 from app.models.sync import SOURCE_TEST, OdooRecord
+from app.sync.approved_fields import RECEIPT_MODELS
 
 # One Odoo model belongs to exactly one department.
 MODEL_DEPARTMENT: dict[str, Department] = {
@@ -61,3 +62,12 @@ def scoped_odoo_records(scope: DepartmentScope) -> Select:
     models = scope.odoo_models()
     stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST)
     return stmt.where(OdooRecord.model.in_(models)) if models else stmt.where(false())
+
+
+def scoped_receipt_records(scope: DepartmentScope) -> Select:
+    """Cached goods-receipt rows (stock.picking, stock.move). They belong to the PURCHASE department: a scope without
+    Purchase gets ``WHERE false``. ``scoped_odoo_records`` (the five department models) is deliberately unchanged."""
+    stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST)
+    if not scope.allows(Department.PURCHASE):
+        return stmt.where(false())
+    return stmt.where(OdooRecord.model.in_(list(RECEIPT_MODELS)))
