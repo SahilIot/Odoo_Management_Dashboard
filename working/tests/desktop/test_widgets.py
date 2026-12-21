@@ -13,7 +13,6 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
 from desktop.ui import theme, widgets as w
-from desktop.ui.charts import MiniBar
 
 ROOT = Path(__file__).resolve().parents[2]
 THEMES = pytest.mark.parametrize("name", theme.THEME_NAMES)
@@ -190,7 +189,7 @@ def test_kpi_minimum_content(qtbot, name):
 
 @THEMES
 def test_kpi_with_every_optional_part(qtbot, name):
-    bar = MiniBar(tk(name), 3, 10, "warning", "Share")
+    bar = QWidget()
     k = shown(qtbot, w.KpiCard("Late", 7, tk(name), "of 40 open orders", "warning", "overdue", bar))
     assert set(labels(k)) == {"Late", "7", "Overdue", "of 40 open orders"}
     assert k.visual is bar and k.state == "overdue" and not k.state_label.isHidden()
@@ -301,7 +300,7 @@ def _code_only(path):
     return ast.unparse(tree)
 
 
-@pytest.mark.parametrize("path", ["desktop/ui/widgets.py", "desktop/ui/icons.py", "desktop/ui/charts.py"])
+@pytest.mark.parametrize("path", ["desktop/ui/widgets.py", "desktop/ui/icons.py"])
 def test_components_hard_code_no_colours_and_know_nothing_about_the_api_or_storage(path):
     code = _code_only(path)
     assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", code), "colours must come from theme tokens"

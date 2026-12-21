@@ -354,8 +354,3 @@ def test_switching_themes_does_not_reload_or_request_anything(qtbot, make_contro
         http.request = real
 
 
-def test_the_stage_7a_variant_still_builds_inside_the_themed_shell(qtbot, runner, monkeypatch):
-    from desktop.ui.purchase_intelligence_page import PurchaseIntelligencePage
-    monkeypatch.setattr(main_window, "PURCHASE_PAGE_VARIANT", "stage7a")
-    w = make_window(qtbot, runner, 1000, 700)
-    assert isinstance(w.pages[1], PurchaseIntelligencePage) and w.sidebar.item(1).text() == "Purchase"

@@ -45,8 +45,6 @@ from app.config import ConfigError  # noqa: E402
 from app.core.settings import ENV_DEVELOPMENT, load_dashboard_settings  # noqa: E402
 from app.db.session import make_engine, make_session_factory  # noqa: E402
 from app.models.sync import OdooRecord, SyncRun  # noqa: E402
-from app.purchases import service as purchases  # noqa: E402
-from app.purchases.links import build_purchase_url  # noqa: E402
 from app.sync.approved_fields import APPROVED_FIELDS  # noqa: E402
 from app.sync.odoo_provider import OdooReadOnlyProvider  # noqa: E402
 from app.sync.provider import ProviderError  # noqa: E402
@@ -122,27 +120,16 @@ def load_config(environ: Mapping[str, str]):
 
 
 def summarise_local(sf, web_base: str | None, run_id: int, out) -> dict:
-    scope = DepartmentScope.for_user(Role.ADMINISTRATOR, None)
     with sf() as s:
-        orders = purchases.load_orders(s, scope)
         stored = len(list(s.scalars(select(OdooRecord.odoo_id).where(OdooRecord.source_environment == "TEST",
                                                                        OdooRecord.model == MODEL))))
         run = s.get(SyncRun, run_id)
         started, finished = (run.started_at, run.finished_at) if run else (None, None)
-    kpi = purchases.summarize(orders)
-    links = [o.id for o in orders if build_purchase_url(web_base, o.id)]
     lines = [f"Stored purchase orders now in the local database : {stored}",
-             f"Run started / finished (UTC)                      : {started} / {finished}",
-             "Counts by approved state group (no names or amounts): "
-             f"draft {kpi['draft']}, pending approval {kpi['pending_approval']}, confirmed {kpi['confirmed']}, "
-             f"cancelled {kpi['cancelled']}, other {kpi['other']}, open {kpi['open']}, unassigned {kpi['unassigned']}",
-             f"Open-in-Odoo links that can be generated           : {len(links)} of {len(orders)}"
-             + ("" if web_base else "  (DASHBOARD_ODOO_WEB_URL is not set in this terminal, so none; the backend needs it)")]
-    if links:
-        lines.append(f"Link format check (lowest id, nothing is opened)     : {build_purchase_url(web_base, min(links))}")
+             f"Run started / finished (UTC)                      : {started} / {finished}"]
     for line in lines:
         print(line, file=out)
-    return {"stored": stored, "links": len(links), "orders": len(orders)}
+    return {"stored": stored}
 
 
 def main(argv=None, **kwargs) -> int:

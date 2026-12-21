@@ -109,8 +109,6 @@ def test_execute_syncs_250_orders_in_three_batches_with_a_complete_status(monkey
     assert s.stored() == list(range(1, 251))
     assert "Status                              : SUCCESS" in out
     assert re.search(r"Batches.*: 3 ", out) and "fetched             : 250" in out and "inserted 250, updated 0" in out
-    assert "Open-in-Odoo links that can be generated           : 250 of 250" in out
-    assert "http://192.168.1.4:8080/web#id=1&model=purchase.order&view_type=form" in out
     assert "ACTUAL Odoo TEST execution" in out
     assert KEY not in out and "Supplier" not in out and "P00001" not in out
     assert s.events == ["input", "input", "input", "input", "version", "getpass"]  # the key is asked for last, after the preflight
@@ -198,7 +196,7 @@ def test_without_the_web_url_no_links_are_reported_but_the_sync_still_works(monk
     s = Session_(monkeypatch, make_rows(10))
     env = {k: v for k, v in ENV.items() if k != "DASHBOARD_ODOO_WEB_URL"}
     assert s.run(environ=env) == 0
-    assert "0 of 10" in s.text() and "DASHBOARD_ODOO_WEB_URL is not set" in s.text() and len(s.stored()) == 10
+    assert len(s.stored()) == 10
 
 
 @pytest.mark.parametrize("argv", [("--execute", "--page-size", "0"), ("--execute", "--page-size", "201"), ("--bogus",)])
@@ -230,23 +228,6 @@ def test_extra_fields_returned_by_odoo_are_never_stored(monkeypatch):
     with Session(s.engine) as ses:
         for rec in ses.scalars(select(OdooRecord)):
             assert set(rec.data) <= set(rd.APPROVED) and "SECRET-NOTE" not in str(rec.data)
-
-
-def test_synced_rows_appear_in_the_purchase_api_with_correct_links(monkeypatch):
-    from tests.purchase_support import PurchaseEnv
-    s = Session_(monkeypatch, make_rows(12))
-    assert s.run() == 0
-    env = PurchaseEnv(web_base="http://192.168.1.4:8080", rows=[])
-    with Session(s.engine) as src, Session(env.engine) as dst:
-        for r in src.scalars(select(OdooRecord)):
-            dst.add(OdooRecord(source_environment=r.source_environment, model=r.model, odoo_id=r.odoo_id, data=r.data,
-                               odoo_write_date=r.odoo_write_date, first_seen_at=r.first_seen_at, last_synced_at=r.last_synced_at))
-        dst.commit()
-    body = env.get("/purchases", who="admin.one", page_size=100).json()
-    items = body["items"]
-    assert len(items) == 12
-    for it in items:
-        assert it["record_url"] == f"http://192.168.1.4:8080/web#id={it['id']}&model=purchase.order&view_type=form"
 
 
 def test_source_has_no_secret_or_write_paths():

@@ -6,23 +6,68 @@ it is re-checked before it is used. Read-only.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Callable, Mapping
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from desktop.api.client import ApiClient
 from desktop.api.errors import ApiError, SessionExpired
 from desktop.api.purchase_models import LINK_UNAVAILABLE_TEXT, RECEIPT_MODEL, validate_record_link
-from desktop.ui.attention_section import DASH, as_of_text, ist_date
 from desktop.ui.clean import style_table
-from desktop.ui.purchase_detail import link_item, order_id_at
-from desktop.ui.purchase_page import default_opener
 from desktop.ui.widgets import LoadingState, Themed
 from desktop.workers import TaskRunner
 
 Tokens = Mapping[str, object]
+
+DASH = "—"
+IST = timedelta(hours=5, minutes=30)
+LINK_HINT = "Open this receipt in the source system."
+
+
+def default_opener(url: str) -> bool:
+    return QDesktopServices.openUrl(QUrl(url))
+
+
+def ist_date(iso_utc: str | None) -> str:
+    """'2026-12-06T08:00:00Z' -> '2026-12-06' as the calendar date in Asia/Kolkata. Missing or unreadable -> a dash."""
+    if not isinstance(iso_utc, str):
+        return DASH
+    try:
+        return (datetime.strptime(iso_utc, "%Y-%m-%dT%H:%M:%SZ") + IST).date().isoformat()
+    except ValueError:
+        return DASH
+
+
+def as_of_text(as_of: str | None) -> str:
+    if not as_of:
+        return "Never synchronised"
+    try:
+        return "Cached data as of " + datetime.strptime(as_of, "%Y-%m-%dT%H:%M:%SZ").strftime("%Y-%m-%d %H:%M") + " UTC"
+    except ValueError:
+        return "Cached data (time unreadable)"
+
+
+def link_item(text: str, record_id: int, tokens: Tokens) -> QTableWidgetItem:
+    """A table cell that looks and behaves like a link: underlined, in the accent colour, carrying the record id."""
+    item = QTableWidgetItem(text)
+    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+    font = QFont(item.font())
+    font.setUnderline(True)
+    item.setFont(font)
+    item.setForeground(QBrush(QColor(str(tokens["accent"]))))
+    item.setData(Qt.UserRole, int(record_id))
+    item.setToolTip(LINK_HINT)
+    return item
+
+
+def order_id_at(table, row: int, column: int = 0) -> int | None:
+    item = table.item(row, column)
+    value = item.data(Qt.UserRole) if item is not None else None
+    return value if type(value) is int and value > 0 else None
 
 HEADING = "PO Receipt NEM — Delayed Orders"
 PAGE_SIZE = 25

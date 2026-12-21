@@ -441,13 +441,12 @@ def test_f5_every_message_in_the_table_is_plain_fixed_text():
     assert "api_error" in SAFE_ERROR_MESSAGES and "model_not_allowed" in SAFE_ERROR_MESSAGES
 
 
-def test_f5_the_codes_the_sync_status_endpoint_can_show_survive_the_provider():
-    from app.purchases.service import SYNC_ERROR_CODES
+def test_f5_the_transport_error_codes_survive_the_provider():
     transport_codes = {"access_denied", "api_error", "auth_failed", "bad_configuration", "bad_request", "bad_response",
                        "connection_failed", "destination_not_allowed", "host_unresolved", "http_status", "insecure_transport",
                        "method_not_allowed", "model_not_allowed", "model_unavailable", "redirect_refused", "response_too_large",
                        "timeout", "tls_failed", "unsupported_encoding"}
-    assert transport_codes <= set(SAFE_ERROR_MESSAGES) and transport_codes <= set(SYNC_ERROR_CODES)
+    assert transport_codes <= set(SAFE_ERROR_MESSAGES)
 
 
 # ------------------------------------------------------------------ the transport is never reached by invalid requests

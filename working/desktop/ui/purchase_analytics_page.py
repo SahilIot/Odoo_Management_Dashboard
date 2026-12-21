@@ -1,9 +1,7 @@
-"""Purchase Analytics page (Stage 7B.2).
+"""Purchase Analytics page: the header and the one remaining section, "PO Receipt NEM — Delayed Orders" (``nem_delays_section``).
 
-Header, a four-section switcher and the sections. "Purchase attention" (``attention_section``) and "Supplier analysis"
-(``supplier_section``) are implemented; the other two are clearly marked placeholders for later stages. Without an API client and task
-runner (as in the frame tests) the sections stay empty and say they are not connected. Each section loads the first time it is shown. The working Stage 7A page remains available through
-``PURCHASE_PAGE_VARIANT`` in ``main_window.py``.
+Without an API client and task runner (as in the frame tests) the section stays empty and says it is not connected. The section loads the
+first time the page is shown.
 """
 from __future__ import annotations
 
@@ -13,14 +11,9 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from desktop.api.client import ApiClient
-from desktop.ui.attention_section import AttentionSection
-from desktop.ui.responsive import CONTENT_MAX_WIDTH, PAGE_PADDING
-from desktop.ui.follow_up_section import FollowUpSection
-from desktop.ui.orders_section import OrdersSection
 from desktop.ui.nem_delays_section import NemDelaysSection
-from desktop.ui.supplier_section import SupplierSection
-from desktop.ui.clean import SectionNav
-from desktop.ui.widgets import EmptyState, Panel, StatusChip, Themed
+from desktop.ui.responsive import CONTENT_MAX_WIDTH, PAGE_PADDING
+from desktop.ui.widgets import StatusChip, Themed
 from desktop.workers import TaskRunner
 
 Tokens = Mapping[str, object]
@@ -28,23 +21,6 @@ Tokens = Mapping[str, object]
 PAGE_TITLE = "Purchase Analytics"
 ENVIRONMENT_LABEL = "Environment label: TEST (configured, not independently verified)."
 CACHED_NOTE = "Cached from the last synchronisation, not a live Odoo query."
-PLACEHOLDER_NAME = "Placeholder"
-PLACEHOLDER_TEXT = "Nothing is loaded here yet. This section is reserved for a later stage."
-
-SECTIONS = (("attention", "Purchase attention"), ("receipts", "PO Receipt NEM delays"), ("scheduled", "Scheduled deliveries"),
-            ("passed", "Date passed"), ("older", "Older than 3 days"), ("suppliers", "Supplier analysis"), ("follow_up", "Follow-up"),
-            ("orders", "All purchase orders"))
-SCHEDULED_NOTE = "Confirmed open orders whose scheduled date is today or later. Nothing here says the goods have arrived or will arrive."
-PASSED_NOTE = ("Confirmed open orders whose scheduled date has passed. Receipt data is not available, so these are not called late or "
-               "unreceived: the goods may already have been received.")
-OLDER_NOTE = "Orders whose order date is more than 3 days ago. Age is counted from the order date and is separate from any delivery date."
-
-
-def placeholder_section(title: str, tokens: Tokens) -> Panel:
-    panel = Panel(title, tokens, None)
-    panel.setMinimumHeight(210)
-    panel.body.addWidget(EmptyState(PLACEHOLDER_NAME, PLACEHOLDER_TEXT, tokens, icon="info"))
-    return panel
 
 
 class PurchaseAnalyticsPage(QScrollArea, Themed):
@@ -95,79 +71,24 @@ class PurchaseAnalyticsPage(QScrollArea, Themed):
         col.addLayout(header)
         col.addWidget(self.subtitle_label)
 
-        # the sections: a compact list on the left, the chosen section on the right
-        self.switcher = SectionNav(SECTIONS, tokens, "attention")
-        self.switcher.setObjectName("section_switcher")
-        body = QHBoxLayout()
-        body.setSpacing(24)
-        body.addWidget(self.switcher, 0, Qt.AlignTop)
-        self.section_column = QVBoxLayout()
-        self.section_column.setSpacing(16)
-        body.addLayout(self.section_column, 1)
-        col.addLayout(body)
-
-        self.attention = AttentionSection(tokens, api, runner)
-        self.attention.session_expired.connect(self.session_expired)
-        self.suppliers = SupplierSection(tokens, api, runner)
-        self.suppliers.session_expired.connect(self.session_expired)
-        self.follow_up = FollowUpSection(tokens, api, runner)
-        self.follow_up.session_expired.connect(self.session_expired)
-        self.orders = OrdersSection(tokens, api, runner)
-        self.orders.session_expired.connect(self.session_expired)
         self.receipts = NemDelaysSection(tokens, api, runner)
         self.receipts.session_expired.connect(self.session_expired)
-        self.scheduled = OrdersSection(tokens, api, runner, preset={"group": "open", "schedule": "on_time", "sort": "expected_date",
-                                                                     "direction": "asc"},
-                                       title="Scheduled deliveries", accessible="Scheduled deliveries", intro=SCHEDULED_NOTE)
-        self.passed = OrdersSection(tokens, api, runner, preset={"group": "open", "schedule": "passed", "sort": "expected_date",
-                                                                  "direction": "asc"},
-                                    title="Scheduled date passed", accessible="Scheduled date passed", intro=PASSED_NOTE)
-        self.older = OrdersSection(tokens, api, runner, preset={"group": "open", "age": "over_3", "sort": "order_date", "direction": "asc"},
-                                   title="Orders older than 3 days", accessible="Orders older than 3 days", intro=OLDER_NOTE)
-        for section in (self.scheduled, self.passed, self.older):
-            section.session_expired.connect(self.session_expired)
-        self.sections: dict[str, QWidget] = {"attention": self.attention, "receipts": self.receipts, "scheduled": self.scheduled,
-                                             "passed": self.passed, "older": self.older, "suppliers": self.suppliers,
-                                             "follow_up": self.follow_up, "orders": self.orders}
-        for key, widget in self.sections.items():
-            self.section_column.addWidget(widget)
-            widget.setVisible(key == "attention")
-        self.section_column.addStretch(1)
+        col.addWidget(self.receipts)
         col.addStretch(1)
-        self.switcher.changed.connect(self.show_section)
-
-        # the attention section's parts, under the names the frame tests and the main window already use
-        self.kpi_grid, self.panel_grid = self.attention.kpi_grid, self.attention.panel_grid
-        self.cards, self.panels = self.attention.cards, self.attention.panels
 
         self.setWidget(canvas)
         self._restyle()
 
-    # -- sections ----------------------------------------------------------------------------------------------------------------------
-    @property
-    def current_section(self) -> str:
-        return self.switcher.current
-
-    def show_section(self, key: str) -> None:
-        if key not in self.sections:
-            return
-        for name, widget in self.sections.items():
-            widget.setVisible(name == key)
-        if self.switcher.current != key:
-            self.switcher.set_current(key)
-        self.sections[key].ensure_loaded()
-
     # -- page interface used by the main window ------------------------------------------------------------------------------------
     @property
     def loaded(self) -> bool:
-        return self.attention.loaded
+        return self.receipts.loaded
 
     def ensure_loaded(self) -> None:
-        self.sections[self.switcher.current].ensure_loaded()
+        self.receipts.ensure_loaded()
 
     def invalidate(self) -> None:
-        for widget in self.sections.values():
-            widget.invalidate()
+        self.receipts.invalidate()
 
     # -- theme -------------------------------------------------------------------------------------------------------------------------
     def _restyle(self) -> None:

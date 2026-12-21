@@ -30,7 +30,7 @@ from app.auth.roles import Role  # noqa: E402
 from app.auth.scope import DepartmentScope  # noqa: E402
 from app.config import ConfigError  # noqa: E402
 from app.db.session import make_engine, make_session_factory  # noqa: E402
-from app.purchases import receipts  # noqa: E402
+from app.purchases import nem_delays  # noqa: E402
 from app.sync.approved_fields import RECEIPT_APPROVED_FIELDS, RECEIPT_DOMAIN_FILTERS, RECEIPT_MODELS  # noqa: E402
 from app.sync.odoo_provider import OdooReadOnlyProvider  # noqa: E402
 from app.sync.provider import ProviderError  # noqa: E402
@@ -61,16 +61,10 @@ def plan_lines(page_size: int) -> list[str]:
 
 def summarise_local(sf, out) -> None:
     scope = DepartmentScope.for_user(Role.ADMINISTRATOR, None)
-    with sf() as s:
-        delayed, moves, incoming, other, truncated = receipts.load_snapshot_data(s, scope)
-    c = receipts.summarize(delayed, "all")
-    g = c["all_groups"]
-    print(f"Incoming receipts stored (any Delay Count)      : {incoming}", file=out)
-    print(f"Rows without a usable Delay Count / not incoming  : {other}", file=out)
-    print(f"Delayed (>5) {c['total']}: delayed {c['delayed']}, highly delayed {c['highly_delayed']}, critically delayed {c['critically_delayed']}", file=out)
-    print(f"  of which open (shown by default) {g['open']}, completed {g['completed']}, cancelled {g['cancelled']}, draft {g['draft']}", file=out)
-    print(f"Products cached for those receipts                : {sum(len(v) for v in moves.values())}", file=out)
-    if truncated:
+    with sf() as session:
+        found = nem_delays.load(session, scope)
+    print(f"PO Receipts NEM, Ready, Delay Count >= {nem_delays.MIN_DELAY_COUNT} (as the dashboard lists them): {len(found.receipts)}", file=out)
+    if found.truncated:
         print("A record limit was reached: some rows were not read back.", file=out)
 
 
@@ -205,7 +199,7 @@ def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_
                 print(f"    reason: {result.error_message}", file=out)      # fixed text from the provider; never record values
         summarise_local(sf, out)
         print("\nTransport was PLAIN HTTP, not encrypted. Revoke or rotate the API key you used.", file=out)
-        print("Records deleted in Odoo are not removed locally. Press Refresh in the Delayed Goods Receipts section to see the data.", file=out)
+        print("Records deleted in Odoo are not removed locally. Press Refresh in the PO Receipt NEM delays section to see the data.", file=out)
         return EXIT_OK if ok else EXIT_FATAL
     finally:
         secret = None  # noqa: F841

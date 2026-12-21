@@ -9,8 +9,6 @@ from desktop import navigation
 from desktop.api.client import ApiClient
 from desktop.api.models import CurrentUser
 from desktop.ui.purchase_analytics_page import PurchaseAnalyticsPage
-from desktop.ui.purchase_intelligence import PurchaseWorkspace  # noqa: F401  (Stage 6B five-tab page, kept for rollback)
-from desktop.ui.purchase_intelligence_page import PurchaseIntelligencePage
 from desktop.ui.pages import DashboardPage, DepartmentsPage, PendingPage, UsersPage
 from desktop.ui.responsive import (WINDOW_DEFAULT_HEIGHT, WINDOW_DEFAULT_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH,
                                    rail_for_window_width)
@@ -19,10 +17,6 @@ from desktop.ui.theme_manager import ThemeManager
 from desktop.ui.widgets import apply_theme_tree
 from desktop.workers import TaskRunner
 
-# Which Purchase page the window builds: "analytics" (Stage 7B.1b frame) or "stage7a" (the working Stage 7A page, the fallback).
-# Rollback to Stage 7A is changing this one value. The Stage 7A page keeps its own colours: use the Light theme with it.
-PURCHASE_PAGE_VARIANT = "analytics"
-PURCHASE_PAGE_VARIANTS = ("analytics", "stage7a")
 PAGE_MARGIN = (16, 12, 16, 12)
 
 
@@ -117,11 +111,7 @@ class MainWindow(QMainWindow):
 
     # ---- pages -------------------------------------------------------------------------------------------------------------------------
     def _build_purchase_page(self) -> QWidget:
-        if PURCHASE_PAGE_VARIANT == "analytics":
-            return PurchaseAnalyticsPage(self.theme.tokens, self._api, self._runner)
-        if PURCHASE_PAGE_VARIANT == "stage7a":
-            return PurchaseIntelligencePage(self._api, self._runner)      # Stage 7A fallback; older rollback: PurchaseWorkspace(self._api, self._runner)
-        raise ValueError(f"unknown PURCHASE_PAGE_VARIANT {PURCHASE_PAGE_VARIANT!r}; expected one of {PURCHASE_PAGE_VARIANTS}")
+        return PurchaseAnalyticsPage(self.theme.tokens, self._api, self._runner)
 
     def _build_page(self, section: navigation.Section) -> QWidget:
         if section.kind == navigation.KIND_DASHBOARD:

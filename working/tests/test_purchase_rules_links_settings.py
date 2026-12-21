@@ -7,7 +7,7 @@ import pytest
 
 from app.config import ConfigError
 from app.core.settings import load_dashboard_settings, validate_web_link_base
-from app.purchases import rules, service
+from app.purchases import rules
 from app.purchases.links import LINK_NOT_CONFIGURED, MODEL, build_purchase_url
 from app.sync import approved_fields
 
@@ -42,9 +42,6 @@ def test_the_state_table_is_exactly_the_approved_one():
 def test_receipt_and_invoice_status_play_no_part():
     assert "receipt_status" not in approved_fields.APPROVED_FIELDS["purchase.order"]
     assert "invoice_status" not in approved_fields.APPROVED_FIELDS["purchase.order"]
-    row = SimpleNamespace(odoo_id=3, odoo_write_date=None, data={"id": 3, "name": "X", "state": "purchase", "receipt_status": "full",
-                                                                  "invoice_status": "invoiced"})
-    assert service.to_order(row).is_open is True
 
 
 @pytest.mark.parametrize("value,expected", [([3, "Name"], (3, "Name")), ((3, "Name"), (3, "Name")), (False, None), (None, None), ([0, "x"], None),
@@ -77,54 +74,6 @@ def test_amounts_are_exact_decimals_or_none(value, expected):
                                       ("5", False), (5.0, False), (None, False)])
 def test_record_id_validation(value, ok):
     assert rules.valid_record_id(value) is ok
-
-
-# ---- service units --------------------------------------------------------------------------------------------------------
-def order(oid, state, amount, currency=None, user=(1, "u")):
-    return service.Order(oid, f"P{oid}", None, None, None, user, state, Decimal(amount) if amount is not None else None, currency, None)
-
-
-def test_summary_sums_confirmed_value_per_currency_without_conversion():
-    usd, eur = (2, "USD"), (1, "EUR")
-    s = service.summarize([order(1, "purchase", "10.10", usd), order(2, "done", "5.05", usd), order(3, "purchase", "7.00", eur),
-                           order(4, "cancel", "999", usd), order(5, "draft", "1", usd), order(6, "purchase", None, usd)])
-    assert s["confirmed_value_by_currency"] == [{"currency_id": 1, "currency": "EUR", "confirmed_orders": 1, "confirmed_total": "7.00"},
-                                                {"currency_id": 2, "currency": "USD", "confirmed_orders": 2, "confirmed_total": "15.15"}]
-    assert (s["total"], s["confirmed"], s["cancelled"], s["draft"]) == (6, 4, 1, 1)      # order 6 has no amount: counted, not summed
-
-
-def test_two_currencies_with_the_same_code_but_different_ids_stay_separate():
-    s = service.summarize([order(1, "purchase", "1", (1, "USD")), order(2, "purchase", "2", (9, "USD"))])
-    assert len(s["confirmed_value_by_currency"]) == 2
-
-
-def test_decimal_sums_do_not_drift():
-    s = service.summarize([order(i, "purchase", "0.10", (1, "USD")) for i in range(1, 11)])
-    assert s["confirmed_value_by_currency"][0]["confirmed_total"] == "1.00"
-
-
-def test_to_order_keeps_only_approved_fields():
-    row = SimpleNamespace(odoo_id=5, odoo_write_date="2026-12-01 00:00:00", data={"id": 5, "name": "P5", "state": "draft", "notes": "N", "access_token": "T"})
-    o = service.to_order(row)
-    assert not hasattr(o, "notes") and not hasattr(o, "access_token") and o.number == "P5"
-    assert o.write_date == datetime(2026, 12, 1, tzinfo=timezone.utc)
-
-
-@pytest.mark.parametrize("bad", [0, -1, True, None, "5", 2**31])
-def test_to_order_skips_rows_with_an_invalid_external_id(bad):
-    assert service.to_order(SimpleNamespace(odoo_id=bad, odoo_write_date=None, data={"name": "x"})) is None
-
-
-def test_to_order_tolerates_non_dict_data():
-    assert service.to_order(SimpleNamespace(odoo_id=5, odoo_write_date=None, data=None)).number is None
-
-
-def test_filters_unit():
-    items = [order(1, "draft", "1"), order(2, "purchase", "1", user=None)]
-    page, total = service.list_orders(items, service.Filters(unassigned=True), page=1, page_size=10)
-    assert [o.id for o in page] == [2] and total == 1
-    page, total = service.list_orders(items, service.Filters(date_from=date(2026, 1, 1)), page=1, page_size=10)
-    assert page == [] and total == 0
 
 
 # ---- the Odoo web-address setting -----------------------------------------------------------------------------------------

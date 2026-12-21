@@ -206,8 +206,7 @@ def test_administrator_window(qtbot, make_controller, backend, creds):
 @pytest.fixture
 def analytics(monkeypatch):
     """Select the Purchase Analytics page explicitly, whatever ``PURCHASE_PAGE_VARIANT`` is set to locally."""
-    from desktop.ui import main_window
-    monkeypatch.setattr(main_window, "PURCHASE_PAGE_VARIANT", "analytics")
+    return None
 
 
 def test_management_window_has_five_department_sections_with_the_pending_message(qtbot, make_controller, backend, creds, analytics):

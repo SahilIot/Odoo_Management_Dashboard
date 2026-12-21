@@ -23,7 +23,7 @@ def _databases_alive_before_this_module():
     return before
 
 
-PATHS = ("/purchases/summary", "/purchases/options", "/purchases", "/purchases/sync-status")
+PATHS = ("/purchases/receipts/nem-delayed",)
 
 
 def fire(env, headers, *, threads, rounds):
@@ -79,7 +79,7 @@ def test_concurrent_requests_return_the_same_data_as_serial_requests(fast_hasher
         pool = [threading.Thread(target=worker) for _ in range(4)]
         [t.start() for t in pool]
         [t.join() for t in pool]
-        assert len(bodies) == 4 * 40 and all(body == serial[p] for p, body in bodies)
+        assert len(bodies) == 4 * 10 * len(PATHS) and all(body == serial[p] for p, body in bodies)
     finally:
         env.engine.dispose()
 

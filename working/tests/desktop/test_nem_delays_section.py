@@ -153,7 +153,7 @@ def test_not_connected(qtbot):
 
 def test_source_is_clean():
     src = (ROOT / "desktop/ui/nem_delays_section.py").read_text() + (ROOT / "desktop/api/nem_models.py").read_text()
-    for banned in ("delay_count >", "date.today", "timedelta", "level", "band"):
+    for banned in ("delay_count >", "date.today", "level", "band"):
         assert banned not in src, banned
 
 

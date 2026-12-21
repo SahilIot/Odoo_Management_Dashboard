@@ -328,16 +328,16 @@ def test_requests_are_logged_with_method_route_template_status_and_duration(logf
     e = PurchaseEnv()
     p = logfile()
     h = e.headers("mgr.one", MGMT_PW)
-    e.client.get("/purchases/4", headers=h)
+    e.client.get("/purchases/receipts/nem-delayed", headers=h)
     (line,) = lines(p, "request")[-1:]
-    assert re.search(r"INFO request method=GET route=/purchases/\{order_id\} status=200 duration_ms=\d+$", line)
+    assert re.search(r"INFO request method=GET route=/receipts/nem-delayed status=200 duration_ms=\d+$", line)
 
 
 def test_query_strings_paths_headers_bodies_and_client_addresses_never_reach_the_log(logfile):
     e = PurchaseEnv()
     p = logfile()
     h = e.headers("mgr.one", MGMT_PW)
-    e.client.get("/purchases", params={"search": "SENTINELSEARCH", "supplier_id": 11}, headers=h)
+    e.client.get("/purchases/receipts/nem-delayed", params={"search": "SENTINELSEARCH", "supplier_id": 11}, headers=h)
     e.client.get("/purchases/987654", headers=h)
     e.client.get("/no/such/SENTINELPATH?token=SENTINELTOKEN", headers=h)
     e.client.post("/auth/login", json={"username": "SENTINELUSER", "password": SECRET})
@@ -346,7 +346,7 @@ def test_query_strings_paths_headers_bodies_and_client_addresses_never_reach_the
     for needle in ("SENTINELSEARCH", "supplier_id", "987654", "SENTINELPATH", "SENTINELTOKEN", "SENTINELUSER", SECRET,
                    "Authorization", "Bearer", "testclient", "testserver", "127.0.0.1", "?", "user-agent", "content-type"):
         assert needle not in out, needle
-    assert "route=/purchases " in out + " " and "route=unmatched status=404" in out
+    assert "route=/receipts/nem-delayed " in out + " " and "route=unmatched status=404" in out
     assert "route=/auth/login status=422" in out
 
 
@@ -409,7 +409,7 @@ def test_lockout_and_access_denials_are_logged_without_personal_data(logfile, fa
     for _ in range(6):
         e.login("mgr.one", "bad-password-attempt")
     assert e.login("mgr.one", MGMT_PW).status_code == 401              # locked: behaviour unchanged
-    e.client.get("/purchases", headers=e.headers("quality.user", USER_PW))
+    e.client.get("/purchases/receipts/nem-delayed", headers=e.headers("quality.user", USER_PW))
     out = text(p)
     assert "login_failed reason=locked" in out and "WARNING access_denied reason=" in out and "role=department_user" in out
     for needle in ("mgr.one", "quality.user", "bad-password-attempt", MGMT_PW, USER_PW):
@@ -421,11 +421,11 @@ def test_authentication_and_authorisation_behaviour_is_unchanged_with_logging_on
     e = PurchaseEnv()
     L.configure_logs("DEBUG", str(logfile.path))
     assert e.login("mgr.one", "nope").json() == {"detail": "Not authenticated"} and e.login("mgr.one", "nope").status_code == 401
-    assert e.client.get("/purchases").status_code == 401
-    assert e.client.get("/purchases", headers={"Authorization": "Bearer not.a.token"}).status_code == 401
-    assert e.client.get("/purchases", headers=e.headers("quality.user", USER_PW)).status_code == 403
-    assert e.client.get("/purchases", headers=e.headers("purchase.user", USER_PW)).status_code == 200
-    assert e.client.get("/purchases/does-not-exist", headers=e.headers("mgr.one", MGMT_PW)).status_code == 422
+    assert e.client.get("/purchases/receipts/nem-delayed").status_code == 401
+    assert e.client.get("/purchases/receipts/nem-delayed", headers={"Authorization": "Bearer not.a.token"}).status_code == 401
+    assert e.client.get("/purchases/receipts/nem-delayed", headers=e.headers("quality.user", USER_PW)).status_code == 403
+    assert e.client.get("/purchases/receipts/nem-delayed", headers=e.headers("purchase.user", USER_PW)).status_code == 200
+    assert e.client.get("/purchases/does-not-exist", headers=e.headers("mgr.one", MGMT_PW)).status_code == 404
     assert e.client.get("/admin/users", headers=e.headers("mgr.one", MGMT_PW)).status_code == 403
     assert {a.event_type for a in e.audit()} >= {"login_failure", "login_success", "access_denied"}   # audit rows still written
 
@@ -697,10 +697,9 @@ def test_a_full_session_never_leaks_secrets_into_the_log_file_or_stderr(logfile,
     e.login("admin.one", "wrong-Typed-Password-77")
     e.login("ghost.user", "wrong-Typed-Password-77")
     mg = e.headers("mgr.one", MGMT_PW)
-    for path in ("/purchases", "/purchases/summary", "/purchases/status-distribution", "/purchases/options", "/purchases/4",
-                 "/purchases/sync-status"):
+    for path in ("/purchases/receipts/nem-delayed",):
         e.client.get(path, params={"search": "SENTINELSEARCH"}, headers=mg)
-    e.client.get("/purchases", headers=e.headers("quality.user", USER_PW))
+    e.client.get("/purchases/receipts/nem-delayed", headers=e.headers("quality.user", USER_PW))
     e.client.post("/admin/users", headers={"Authorization": f"Bearer {tok}"},
                   json={"username": "log.test", "password": "Brand-New-Password-3", "role": "management"})
     needles += ["Brand-New-Password-3", "log.test"]
@@ -709,7 +708,7 @@ def test_a_full_session_never_leaks_secrets_into_the_log_file_or_stderr(logfile,
     e.client.post("/auth/login", json={"username": SECRET, "password": SECRET})
     needles.append(SECRET)
     blob = text(p) + capfd.readouterr().err
-    assert len(blob.splitlines()) > 20
+    assert len(blob.splitlines()) > 15
     for needle in needles:
         assert needle not in blob, needle
     for line in blob.splitlines():                       # every line has exactly the safe shape

@@ -145,10 +145,7 @@ def test_execute_syncs_receipts_then_products_and_the_dashboard_can_read_them(mo
     assert s.go(argv=("--execute", "--page-size", "3")) == 0
     out = s.text()
     assert "stock.picking: SUCCESS" in out and "stock.move: SUCCESS" in out and "ACTUAL Odoo TEST execution" in out
-    assert "Incoming receipts stored (any Delay Count)      : 7" in out
-    assert "Delayed (>5) 6: delayed 2, highly delayed 2, critically delayed 2" in out
-    assert "of which open (shown by default) 4, completed 1, cancelled 1, draft 0" in out
-    assert "Products cached for those receipts                : 5" in out
+    assert "PO Receipts NEM, Ready, Delay Count >= 5 (as the dashboard lists them): 0" in out       # the invented receipts are not PO Receipts NEM
     assert KEY not in out and "WH/IN" not in out and "Alpha" not in out                       # counts only
     assert s.events == ["input", "input", "input", "input", "version", "getpass"]            # the key is asked last
     assert {(c[2], c[3]) for c in s.fake.calls} == {("stock.picking", "fields_get"), ("stock.picking", "search_read"),
