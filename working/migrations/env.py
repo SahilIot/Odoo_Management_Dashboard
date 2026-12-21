@@ -1,8 +1,3 @@
-"""Alembic environment. Reads no environment variables and no .env file.
-
-The database address is supplied explicitly with ``-x dburl=...`` and only PostgreSQL is accepted.
-``-x dialect=postgresql`` with ``--sql`` produces SQL offline without any connection.
-"""
 from alembic import context
 from sqlalchemy import create_engine, pool
 
