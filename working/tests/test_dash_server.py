@@ -35,7 +35,7 @@ BUSINESS_FREE_ROUTES = {"/health", "/health/ready", "/auth/login", "/auth/logout
                         "/admin/users/{user_id}", "/admin/departments"}
 # Stage B: read-only Purchase dashboard (GET only; see tests/test_purchase_api.py)
 # PO Receipt NEM - Delayed Orders is the only Purchase route (GET only; see tests/test_nem_delays.py)
-PURCHASE_ROUTES = {"/purchases/receipts/nem-delayed"}
+PURCHASE_ROUTES = {"/purchases/receipts/nem-delayed", "/purchases/incoming-qc-nem/ready"}
 
 
 def test_server_app_has_only_health_auth_admin_purchase_routes_plus_docs_in_development():

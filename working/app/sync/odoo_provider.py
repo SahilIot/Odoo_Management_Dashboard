@@ -133,7 +133,7 @@ class OdooReadOnlyProvider:
         else:
             order = ORDER_FULL
             domain = [["id", ">", after_id]] if after_id is not None else []
-        domain = [list(t) for t in RECEIPT_DOMAIN_FILTERS.get(model, [])] + domain      # receipts: incoming operations only
+        domain = [list(t) if isinstance(t, list) else t for t in RECEIPT_DOMAIN_FILTERS.get(model, [])] + domain   # receipts: the fixed filter only
         wanted = list(dict.fromkeys(list(fields) + ["id"] + (["write_date"] if incremental else [])))
         rows = self._call(model, "search_read", [domain],
                           {"fields": wanted, "limit": limit + 1, "order": order})

@@ -120,16 +120,16 @@ def make_window(qtbot, runner, width, height, name="light", user=None, manager=N
 
 def test_sidebar_keeps_item_text_adds_icons_and_switches_between_expanded_and_rail(qtbot, runner):
     w = make_window(qtbot, runner, 1000, 700)
-    titles = ["Dashboard", "Purchase", "Users", "Departments"]
-    assert w.section_titles() == titles and [w.sidebar.item(i).text() for i in range(4)] == titles
-    assert [w.sidebar.item(i).data(shell.ICON_ROLE) for i in range(4)] == ["dashboard", "purchase", "users", "departments"]
+    titles = ["Dashboard", "Purchase", "Inventory", "Users", "Departments"]
+    assert w.section_titles() == titles and [w.sidebar.item(i).text() for i in range(5)] == titles
+    assert [w.sidebar.item(i).data(shell.ICON_ROLE) for i in range(5)] == ["dashboard", "purchase", "inventory", "users", "departments"]
     assert type(w.sidebar).__mro__[1].__name__ == "QListWidget" and w.sidebar.objectName() == "sidebar"
     assert not w.rail_mode and w.sidebar.width() == SIDEBAR_WIDTH and w.nav_panel.width() == SIDEBAR_WIDTH and not w.nav_panel.brand_label.isHidden()
     w.resize(899, 700)
     qtbot.wait(20)
     assert w.rail_mode and w.sidebar.width() == RAIL_WIDTH and w.nav_panel.width() == RAIL_WIDTH and w.nav_panel.brand_label.isHidden()
-    assert [w.sidebar.item(i).text() for i in range(4)] == titles                      # text is kept in rail mode ...
-    assert [w.sidebar.item(i).toolTip() for i in range(4)] == titles                   # ... and is the tooltip
+    assert [w.sidebar.item(i).text() for i in range(5)] == titles                      # text is kept in rail mode ...
+    assert [w.sidebar.item(i).toolTip() for i in range(5)] == titles                   # ... and is the tooltip
     w.resize(900, 700)
     qtbot.wait(20)
     assert not w.rail_mode and w.sidebar.width() == SIDEBAR_WIDTH
@@ -139,7 +139,7 @@ def test_sidebar_keeps_item_text_adds_icons_and_switches_between_expanded_and_ra
 def test_management_window_sidebar_icons_cover_every_department(qtbot, runner):
     w = MainWindow(CurrentUser(2, "mgr.one", None, "management", None, True, None), failing_api(), runner)
     qtbot.addWidget(w)
-    assert [w.sidebar.item(i).text() for i in range(w.sidebar.count())] == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk"]
+    assert [w.sidebar.item(i).text() for i in range(w.sidebar.count())] == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk", "Inventory"]
     assert [w.sidebar.item(i).data(shell.ICON_ROLE) for i in range(6)] == ["dashboard", "purchase", "project", "maintenance", "quality", "helpdesk"]
     assert shell.icon_for_section("something-new") == "chevron_right"
 
@@ -217,11 +217,11 @@ def test_selecting_a_section_marks_it_active_and_moves_the_header_title(qtbot, r
     w = make_window(qtbot, runner, 1000, 700)
     t = theme.LIGHT
     assert w.header.title_label.text() == "Dashboard" and w.stack.currentIndex() == 0
-    w.sidebar.setCurrentRow(2)
+    w.sidebar.setCurrentRow(3)
     qtbot.wait(20)
-    assert w.header.title_label.text() == "Users" and w.stack.currentIndex() == 2 and w.sidebar.currentRow() == 2
+    assert w.header.title_label.text() == "Users" and w.stack.currentIndex() == 3 and w.sidebar.currentRow() == 3
     img = w.sidebar.viewport().grab().toImage()
-    row = w.sidebar.visualItemRect(w.sidebar.item(2))
+    row = w.sidebar.visualItemRect(w.sidebar.item(3))
     assert img.pixelColor(row.center().x() + 40, row.center().y() - 12) == QColor(t["side_active"])
     assert img.pixelColor(row.left() + 8, row.center().y()) == QColor(t["side_accent"])
 

@@ -43,11 +43,15 @@ RECEIPT_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {
     "stock.move": {"picking_id": "stock.picking", "product_id": "product.product", "product_uom": "uom.uom",
                    "purchase_line_id": "purchase.order.line"},
 }
-# The ONLY record filter a receipt read may carry besides the id / write-date paging cursor: incoming operations. Moves are
-# selected through their receipt, so no unverified field name is used. Anything else is refused by the provider.
+# The ONLY record filter a receipt read may carry besides the id / write-date paging cursor: incoming operations, plus the one
+# operation type the Incoming QC NEM section tracks (its operation code is "internal", so the code filter alone would miss it).
+# Moves are selected through their receipt. Every term is plain text, so the filter is easy to validate exactly. Anything else is
+# refused by the provider. ``picking_type_id.name`` is the standard operation-type name field (not yet confirmed on the test server).
+TRACKED_OPERATION_TYPE = "Incoming QC NEM"
 RECEIPT_DOMAIN_FILTERS: dict[str, list] = {
-    "stock.picking": [["picking_type_code", "=", "incoming"]],
-    "stock.move": [["picking_id.picking_type_code", "=", "incoming"]],
+    "stock.picking": ["|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE]],
+    "stock.move": ["|", ["picking_id.picking_type_code", "=", "incoming"],
+                   ["picking_id.picking_type_id.name", "=", TRACKED_OPERATION_TYPE]],
 }
 
 SYNC_MODELS: tuple[str, ...] = ALLOWED_MODELS + RECEIPT_MODELS

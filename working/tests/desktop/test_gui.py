@@ -18,6 +18,7 @@ from desktop.api.models import CurrentUser
 from desktop.controller import EXPIRED_NOTICE, LOGOUT_NOTICE, LOGOUT_OFFLINE_NOTICE, AppController
 from desktop.ui.login_window import GENERIC_FAILURE, LoginWindow
 from desktop.ui.pages import PENDING_TEXT, DashboardPage, DepartmentsPage, UsersPage
+from desktop.ui.inventory_page import InventoryPage
 from desktop.ui.purchase_analytics_page import PurchaseAnalyticsPage
 from desktop.workers import TaskRunner
 from tests.desktop.conftest import BASE, mock_client
@@ -77,8 +78,8 @@ def all_text(widget) -> str:
 
 # ---- navigation rules ---------------------------------------------------------------------------------------------------------
 def test_navigation_per_role():
-    assert [s.title for s in navigation.sections_for(user("administrator"))] == ["Dashboard", "Purchase", "Users", "Departments"]
-    assert [s.title for s in navigation.sections_for(user("management"))] == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk"]
+    assert [s.title for s in navigation.sections_for(user("administrator"))] == ["Dashboard", "Purchase", "Inventory", "Users", "Departments"]
+    assert [s.title for s in navigation.sections_for(user("management"))] == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk", "Inventory"]
     assert [s.title for s in navigation.sections_for(user("department_user", "QUALITY"))] == ["Dashboard", "Quality"]
 
 
@@ -198,7 +199,7 @@ def test_administrator_window(qtbot, make_controller, backend, creds):
     c = make_controller(backend.client)
     w = sign_in(qtbot, c, creds["admin"])
     assert not c.login_window.isVisible()
-    assert w.section_titles() == ["Dashboard", "Purchase", "Users", "Departments"]
+    assert w.section_titles() == ["Dashboard", "Purchase", "Inventory", "Users", "Departments"]
     assert w.identity.text() == "admin.one  |  Administrator  |  Department: None"
     assert PENDING_TEXT in all_text(w.pages[0])
 
@@ -211,11 +212,15 @@ def analytics(monkeypatch):
 
 def test_management_window_has_five_department_sections_with_the_pending_message(qtbot, make_controller, backend, creds, analytics):
     w = sign_in(qtbot, make_controller(backend.client), creds["management"])
-    assert w.section_titles() == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk"]
+    assert w.section_titles() == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk", "Inventory"]
     for title in w.section_titles()[1:]:
         if title == "Purchase":           # Purchase has its own page, never the pending message. Stage 7B.1c: the Purchase Analytics page,
             purchase = select(w, title)       # which loads its attention data through two read-only requests (Stage 7A: test_purchase_page.py)
             assert isinstance(purchase, PurchaseAnalyticsPage) and PENDING_TEXT not in all_text(purchase)
+            continue
+        if title == "Inventory":          # Inventory → Incoming QC NEM → Incoming has its own page too
+            inventory = select(w, title)
+            assert isinstance(inventory, InventoryPage) and PENDING_TEXT not in all_text(inventory)
             continue
         page = select(w, title)
         assert PENDING_TEXT in all_text(page) and page.findChildren(QPushButton) == []

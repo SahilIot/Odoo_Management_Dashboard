@@ -29,6 +29,8 @@ for _p in (os.path.dirname(_HERE), _HERE):
 from app.auth.roles import Role  # noqa: E402
 from app.auth.scope import DepartmentScope  # noqa: E402
 from app.config import ConfigError  # noqa: E402
+from sqlalchemy import func, select  # noqa: E402
+from app.models.tracking import PickingReadyTracking  # noqa: E402
 from app.db.session import make_engine, make_session_factory  # noqa: E402
 from app.purchases import nem_delays  # noqa: E402
 from app.sync.approved_fields import RECEIPT_APPROVED_FIELDS, RECEIPT_DOMAIN_FILTERS, RECEIPT_MODELS  # noqa: E402
@@ -66,6 +68,13 @@ def summarise_local(sf, out) -> None:
     print(f"PO Receipts NEM, Ready, Delay Count >= {nem_delays.MIN_DELAY_COUNT} (as the dashboard lists them): {len(found.receipts)}", file=out)
     if found.truncated:
         print("A record limit was reached: some rows were not read back.", file=out)
+    with sf() as session:
+        from datetime import datetime, timezone
+        from app.purchases import incoming_qc
+        tracked = session.scalar(select(func.count()).select_from(PickingReadyTracking)) or 0
+        ready = session.scalar(select(func.count()).select_from(PickingReadyTracking).where(PickingReadyTracking.last_state == "assigned")) or 0
+        listed = incoming_qc.listing(session, scope, datetime.now(timezone.utc), 1, 1).total
+    print(f"Incoming QC NEM tracked receipts: {tracked}; Ready now: {ready}; observed Ready for 48 hours or more: {listed}", file=out)
 
 
 def main(argv=None, **kwargs) -> int:

@@ -75,7 +75,7 @@ class Run:
 # ======================================================================================= the reader
 def good(model="stock.picking", extra=(), fields=None):
     f = RECEIPT_APPROVED_FIELDS[model]
-    return [(FILTER_P if model == "stock.picking" else FILTER_M)[0:1] and [list(c) for c in (FILTER_P if model == "stock.picking" else FILTER_M)] + list(extra)], \
+    return [(FILTER_P if model == "stock.picking" else FILTER_M)[0:1] and [list(c) if isinstance(c, list) else c for c in (FILTER_P if model == "stock.picking" else FILTER_M)] + list(extra)], \
         {"fields": list(fields or f), "limit": 101, "order": "id asc"}
 
 

@@ -147,10 +147,10 @@ def test_offline_postgresql_sql_for_the_authentication_migration():
     # convention prefixing names that already carry the prefix; migration 0001 behaves the same, so it is pinned here.
     for name in EXACT_CONSTRAINT_NAMES:
         assert re.search(rf"CONSTRAINT {name} ", sql), name
-    constraint_names = re.findall(r"CONSTRAINT (\w+) ", sql[sql.index("CREATE TABLE departments"):])
+    constraint_names = re.findall(r"CONSTRAINT (\w+) ", sql[sql.index("CREATE TABLE departments"):sql.index("CREATE TABLE picking_ready_tracking")])
     assert sorted(constraint_names) == sorted(EXACT_CONSTRAINT_NAMES)
     assert "JSONB" in sql and "TIMESTAMP WITH TIME ZONE" in sql
-    assert "version_num='0002'" in sql and "'0001'" in sql
+    assert "version_num='0003'" in sql and "'0002'" in sql and "'0001'" in sql   # head is now 0003 (Ready tracking)
 
 
 def test_migration_seed_matches_the_code_and_creates_no_users():

@@ -15,6 +15,7 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 
 import app.models.auth  # noqa: F401
 import app.models.sync  # noqa: F401
+import app.models.tracking  # noqa: F401
 from app.db.base import Base
 from app.db.session import DatabaseConfigurationError, make_engine
 from app.db.types import UtcDateTime
@@ -22,7 +23,8 @@ from app.db.types import UtcDateTime
 ROOT = Path(__file__).resolve().parents[1]
 SYNC_TABLES = {"sync_runs", "sync_state", "odoo_field_catalog", "odoo_records"}
 AUTH_TABLES = {"departments", "users", "revoked_tokens", "audit_logs"}
-TABLES = SYNC_TABLES | AUTH_TABLES
+TRACKING_TABLES = {"picking_ready_tracking"}
+TABLES = SYNC_TABLES | AUTH_TABLES | TRACKING_TABLES
 
 
 def test_metadata_has_exactly_the_expected_tables():
@@ -74,7 +76,7 @@ def test_online_migration_refuses_a_missing_or_non_postgresql_address():
 def _load_migrations():
     import importlib.util
     mods = []
-    for name in ("0001_initial", "0002_auth_tables"):
+    for name in ("0001_initial", "0002_auth_tables", "0003_picking_ready_tracking"):
         spec = importlib.util.spec_from_file_location("m" + name[:4], ROOT / "migrations" / "versions" / f"{name}.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
@@ -85,16 +87,16 @@ def _load_migrations():
 def test_migrations_match_the_models_and_downgrade_cleanly():
     """Run both migrations on in-memory SQLite (test-only), compare with the model metadata, then downgrade."""
     from alembic.operations import Operations
-    first, second = _load_migrations()
+    first, second, third = _load_migrations()
     engine = create_engine("sqlite://")
-    for mod in (first, second):
+    for mod in (first, second, third):
         with engine.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
                 mod.upgrade()
     with engine.connect() as conn:
         diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
     assert diff == [], diff
-    for mod in (second, first):
+    for mod in (third, second, first):
         with engine.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
                 mod.downgrade()
@@ -104,10 +106,11 @@ def test_migrations_match_the_models_and_downgrade_cleanly():
 def test_single_migration_head_and_the_initial_migration_is_untouched():
     from alembic.script import ScriptDirectory
     versions = sorted(v.name for v in (ROOT / "migrations" / "versions").glob("*.py"))
-    assert versions == ["0001_initial.py", "0002_auth_tables.py"]
+    assert versions == ["0001_initial.py", "0002_auth_tables.py", "0003_picking_ready_tracking.py"]
     script = ScriptDirectory.from_config(_config())
-    assert script.get_heads() == ["0002"]
-    assert script.get_revision("0002").down_revision == "0001" and script.get_revision("0001").down_revision is None
+    assert script.get_heads() == ["0003"]
+    assert script.get_revision("0003").down_revision == "0002" and script.get_revision("0002").down_revision == "0001"
+    assert script.get_revision("0001").down_revision is None
     first = (ROOT / "migrations" / "versions" / "0001_initial.py").read_text()
     assert "users" not in first and "audit_logs" not in first and "departments" not in first
 

@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, pool
 
 import app.models.auth  # noqa: F401  (registers the tables)
 import app.models.sync  # noqa: F401
+import app.models.tracking  # noqa: F401
 from app.db.base import Base
 
 target_metadata = Base.metadata

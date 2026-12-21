@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core import log as safe_log
 from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL,
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
+from app.sync import ready_tracking
 from app.sync.approved_fields import SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_MODELS as ALLOWED_MODELS
 from app.sync.odoo_provider import validate_approved_fields
 from app.sync.provider import ProviderError, RecordProvider
@@ -134,6 +135,8 @@ class SyncService:
             if mode == MODE_INCREMENTAL and not (catalog.get("write_date") and catalog["write_date"].type == "datetime"):
                 mode, wm = MODE_FULL, None  # no reliable modification timestamp: fall back to a full pass
             status = self._run_pages(run_id, model, fields, mode, wm, counts, catalog)
+            if status == STATUS_SUCCESS and model == ready_tracking.PICKING:
+                self._observe_ready()      # only after a COMPLETE successful pass: failed or partial runs never touch tracking
             self._finish_run(run_id, model, status, counts)
             safe_log.log_event("sync", 20 if status == STATUS_SUCCESS else 30, "sync_finished", model=model, mode=mode,
                                run_id=run_id, status=status, pages=counts["pages_fetched"], seen=counts["records_seen"],
@@ -148,6 +151,15 @@ class SyncService:
         except Exception as exc:  # message deliberately omits exception text (could hold secrets)
             return self._fail(run_id, model, mode, counts, "internal_error", f"Unexpected {type(exc).__name__}.", t0,
                               safe_log.exception_type(exc))
+
+    def _observe_ready(self) -> None:
+        with self._sf() as s:
+            try:
+                ready_tracking.observe(s, self._clock())
+                s.commit()
+            except Exception:
+                s.rollback()
+                raise
 
     def _fail(self, run_id, model, mode, counts, code, message, t0=None, error_type=None) -> SyncResult:
         self._finish_run(run_id, model, STATUS_FAILED, counts, code, message)

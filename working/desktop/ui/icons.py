@@ -167,6 +167,10 @@ def _helpdesk(p):
     _circle(p, 12, 12, 8.5); _circle(p, 12, 12, 3.4); _line(p, 6, 6, 9.6, 9.6); _line(p, 18, 18, 14.4, 14.4)
 
 
+def _inventory(p):
+    _rr(p, 3.5, 8, 17, 12.5, 1.5); _polyline(p, 3.5, 8, 12, 3.5, 20.5, 8); _polyline(p, 12, 3.5, 12, 20.5)
+
+
 def _departments(p):
     _rr(p, 4, 3.5, 11, 17, 1.5); _rr(p, 15, 10, 5, 10.5, 1.5)
     for y in (8, 12, 16):
@@ -179,7 +183,7 @@ _DRAWERS: dict[str, Callable[[QPainter], None]] = {
     "settings": _settings, "user": _user, "chevron": _chevron_right, "chevron_right": _chevron_right, "chevron_left": _chevron_left,
     "chevron_down": _chevron_down, "chevron_up": _chevron_up, "check": _check, "close": _close, "sun": _sun, "moon": _moon,
     "system": _system, "project": _project, "maintenance": _maintenance, "quality": _quality, "helpdesk": _helpdesk,
-    "users": _users, "departments": _departments,
+    "users": _users, "departments": _departments, "inventory": _inventory,
 }
 ICON_NAMES: tuple[str, ...] = tuple(_DRAWERS)
 

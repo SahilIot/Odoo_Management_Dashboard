@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QScrollArea, QStackedWid
 from desktop import navigation
 from desktop.api.client import ApiClient
 from desktop.api.models import CurrentUser
+from desktop.ui.inventory_page import InventoryPage
 from desktop.ui.purchase_analytics_page import PurchaseAnalyticsPage
 from desktop.ui.pages import DashboardPage, DepartmentsPage, PendingPage, UsersPage
 from desktop.ui.responsive import (WINDOW_DEFAULT_HEIGHT, WINDOW_DEFAULT_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH,
@@ -124,6 +125,8 @@ class MainWindow(QMainWindow):
             page = DepartmentsPage(self._api, self._runner)
         elif section.kind == navigation.KIND_DEPARTMENT and section.department == "PURCHASE":
             page = self._build_purchase_page()
+        elif section.kind == navigation.KIND_INVENTORY:
+            page = InventoryPage(self.theme.tokens, self._api, self._runner)
         else:
             page = PendingPage(section.title)
             self._pad(page)

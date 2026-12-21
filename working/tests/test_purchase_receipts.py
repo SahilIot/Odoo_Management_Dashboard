@@ -231,12 +231,13 @@ def test_the_provider_adds_the_incoming_only_filter_and_only_approved_fields():
     fake, p = provider()
     p.fetch_page("stock.picking", af.RECEIPT_APPROVED_FIELDS["stock.picking"], limit=50)
     p.fetch_page("stock.move", af.RECEIPT_APPROVED_FIELDS["stock.move"], after_id=10, limit=50)
-    assert fake.calls[0][2] == [[["picking_type_code", "=", "incoming"]]]
-    assert fake.calls[1][2] == [[["picking_id.picking_type_code", "=", "incoming"], ["id", ">", 10]]]
+    assert fake.calls[0][2] == [["|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", "Incoming QC NEM"]]]
+    assert fake.calls[1][2] == [["|", ["picking_id.picking_type_code", "=", "incoming"],
+                                 ["picking_id.picking_type_id.name", "=", "Incoming QC NEM"], ["id", ">", 10]]]
     assert fake.calls[0][3]["order"] == "id asc" and fake.calls[0][3]["limit"] == 51
     inc = p.fetch_page("stock.picking", af.RECEIPT_APPROVED_FIELDS["stock.picking"], incremental=True,
                        after_write_date="2026-12-01 00:00:00", after_id=5, limit=10)
-    assert fake.calls[2][2][0][0] == ["picking_type_code", "=", "incoming"] and fake.calls[2][2][0][1] == "|" and inc.records is not None
+    assert fake.calls[2][2][0][:3] == af.RECEIPT_DOMAIN_FILTERS["stock.picking"] and fake.calls[2][2][0][3] == "|" and inc.records is not None
 
 
 @pytest.mark.parametrize("model, fields", [("stock.picking", ["id", "message_ids"]), ("stock.picking", ["id", "move_ids"]),
@@ -300,8 +301,10 @@ def test_existing_department_models_and_their_approved_fields_are_unchanged():
     assert af.RECEIPT_APPROVED_FIELDS["stock.move"] == ("id", "picking_id", "product_id", "product_uom", "product_uom_qty", "quantity", "purchase_line_id")
     for banned in ("message_ids", "message_follower_ids", "activity_ids", "note", "move_line_ids", "move_ids", "attachment_ids", "price_unit"):
         assert not any(banned in f for f in af.RECEIPT_APPROVED_FIELDS.values())
-    assert af.RECEIPT_DOMAIN_FILTERS == {"stock.picking": [["picking_type_code", "=", "incoming"]],
-                                         "stock.move": [["picking_id.picking_type_code", "=", "incoming"]]}
+    # the one fixed receipt filter: incoming operations plus the one tracked operation type (Incoming QC NEM)
+    assert af.RECEIPT_DOMAIN_FILTERS == {
+        "stock.picking": ["|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", "Incoming QC NEM"]],
+        "stock.move": ["|", ["picking_id.picking_type_code", "=", "incoming"], ["picking_id.picking_type_id.name", "=", "Incoming QC NEM"]]}
 
 
 def test_the_http_exception_was_not_carried_into_the_application():

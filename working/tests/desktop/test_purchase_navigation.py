@@ -35,7 +35,7 @@ def test_the_administrator_section_is_the_purchase_department_section():
     sections = navigation.sections_for(user("administrator"))
     purchase = next(s for s in sections if s.title == "Purchase")
     assert (purchase.kind, purchase.department, purchase.key) == (navigation.KIND_DEPARTMENT, "PURCHASE", "dept:PURCHASE")
-    assert [s.title for s in sections] == ["Dashboard", "Purchase", "Users", "Departments"]
+    assert [s.title for s in sections] == ["Dashboard", "Purchase", "Inventory", "Users", "Departments"]
 
 
 def test_the_administrator_is_not_offered_unimplemented_department_placeholders():
@@ -67,7 +67,7 @@ def test_the_page_uses_the_signed_in_clients_token(qtbot, make_controller, backe
 
 def test_the_sidebars_of_management_and_purchase_users_are_unchanged(qtbot, make_controller, backend, creds):
     w = sign_in(qtbot, make_controller(backend.client), creds["management"])
-    assert w.section_titles() == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk"]
+    assert w.section_titles() == ["Dashboard", "Purchase", "Project", "Maintenance", "Quality", "Helpdesk", "Inventory"]
     page = select(w, "Purchase")
     qtbot.waitUntil(lambda: page.loaded, timeout=8000)
 
