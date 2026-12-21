@@ -8,3 +8,4 @@ cache_data/
 *.sqlite3
 .backups/
 .releases/
+./home/sahil/Projects/odoo_management_dashboard/.vscode
