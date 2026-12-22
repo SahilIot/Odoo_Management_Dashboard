@@ -1,10 +1,4 @@
-"""Department scope: the single gate between a user and department-owned data.
 
-Future code that reads Odoo-synchronised records must obtain a ``DepartmentScope`` from the authenticated
-principal and query through ``scoped_odoo_records(scope)`` (or ``scope_filter`` for other department-keyed
-columns). There is deliberately no function here that returns unfiltered records. An empty scope yields
-``WHERE false``, so a mistake fails closed instead of leaking data.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -13,7 +7,7 @@ from sqlalchemy import Select, false, select
 
 from app.auth.roles import Department, Role, readable_departments
 from app.models.sync import SOURCE_TEST, OdooRecord
-from app.sync.approved_fields import RECEIPT_MODELS
+from app.sync.approved_fields import QUALITY_MODELS, RECEIPT_MODELS
 
 # One Odoo model belongs to exactly one department.
 MODEL_DEPARTMENT: dict[str, Department] = {
@@ -71,3 +65,13 @@ def scoped_receipt_records(scope: DepartmentScope) -> Select:
     if not scope.allows(Department.PURCHASE):
         return stmt.where(false())
     return stmt.where(OdooRecord.model.in_(list(RECEIPT_MODELS)))
+
+
+def scoped_incoming_alert_records(scope: DepartmentScope) -> Select:
+    """Cached quality alerts and alert stages that feed the Incoming QC NEM stage-aging view. They are the Incoming QC NEM follow-up of
+    receipts, so they belong to the PURCHASE department here, like the receipts: a scope without Purchase gets ``WHERE false``.
+    ``scoped_odoo_records`` (the department models, where quality.alert belongs to QUALITY) is deliberately unchanged."""
+    stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST)
+    if not scope.allows(Department.PURCHASE):
+        return stmt.where(false())
+    return stmt.where(OdooRecord.model.in_(list(QUALITY_MODELS)))

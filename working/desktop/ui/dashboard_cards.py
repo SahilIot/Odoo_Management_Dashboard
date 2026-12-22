@@ -1,11 +1,4 @@
-"""The dashboard home: exactly two large cards, each showing a live count from the backend, and the full-page detail view behind each card.
 
-* PO Receipt NEM — Delayed Orders  -> the table of Ready NEM purchase receipts with a Delay Count of 5 or more
-* Incoming QC NEM — Ready Receipts -> the table of Ready Incoming QC NEM receipts with the dashboard-observed time in Ready
-
-Each card's number comes from the SAME endpoint (and therefore the same backend filter) as its table, so the count and the rows always agree.
-Read-only. A card shows a dash, never a made-up number, when its count cannot be loaded.
-"""
 from __future__ import annotations
 
 from typing import Mapping
@@ -22,6 +15,7 @@ from desktop.ui.detail_page import DetailPage
 from desktop.ui.incoming_qc_section import IncomingQcSection
 from desktop.ui.nem_delays_section import NemDelaysSection
 from desktop.ui.responsive import CONTENT_MAX_WIDTH, PAGE_PADDING
+from desktop.ui.stage_aging_section import StageAgingSection
 from desktop.ui.widgets import Themed
 from desktop.workers import TaskRunner
 
@@ -29,17 +23,19 @@ Tokens = Mapping[str, object]
 
 HOME_TITLE = "Odoo Dashboard"
 NEM_TITLE = "PO Receipt NEM — Delayed Orders"
-QC_TITLE = "Incoming QC NEM — Ready Receipts"
-NEM_CAPTION = "Ready NEM receipts with a Delay Count of 5 or more"
-QC_CAPTION_UNKNOWN = "Ready Incoming QC NEM receipts"
+READY_TITLE = "Incoming QC NEM — Ready Receipts"
+AGING_TITLE = "Incoming QC NEM — Stage Aging"
+NEM_CAPTION = "Ready receipts with a Delay Count of 5 or more"
+READY_CAPTION = "Ready Incoming QC NEM receipts"
+AGING_CAPTION = "Alerts in their current stage for 3 days or more"
 VIEW_DETAILS = "View Details →"
 BACK_TEXT = "← Back to Dashboard"
 UNAVAILABLE = "—"
-NARROW_WIDTH = 760                      # below this the two cards stack instead of sitting side by side
+THREE_COLUMNS_FROM, TWO_COLUMNS_FROM = 900, 600      # three cards in a row from this width, two from this one, otherwise one per row
 
 
 class DashboardCard(QPushButton, Themed):
-    """One large clickable card: icon, title, big live count, caption and 'View Details →'. Hover and keyboard focus are visible."""
+    """One compact clickable card: icon, title, live count, caption and 'View Details →'. Hover and keyboard focus are visible."""
 
     def __init__(self, tokens: Tokens, key: str, title: str, icon: str, state: str, caption: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -48,34 +44,38 @@ class DashboardCard(QPushButton, Themed):
         self.setObjectName(f"card_{key}")
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setMinimumHeight(190)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.setMinimumHeight(128)
+        self.setMaximumHeight(150)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setAccessibleName(title)
         col = QVBoxLayout(self)
-        col.setContentsMargins(24, 20, 24, 20)
-        col.setSpacing(8)
+        col.setContentsMargins(18, 14, 18, 12)
+        col.setSpacing(4)
         top = QHBoxLayout()
+        top.setSpacing(10)
         self.icon_label = QLabel()
-        self.icon_label.setFixedSize(36, 36)
+        self.icon_label.setFixedSize(32, 32)
         self.title_label = QLabel(title)
         self.title_label.setWordWrap(True)
         top.addWidget(self.icon_label, 0, Qt.AlignTop)
-        top.addSpacing(8)
         top.addWidget(self.title_label, 1, Qt.AlignVCenter)
         col.addLayout(top)
         col.addStretch(1)
-        self.total_caption = QLabel("Total")
+        figures = QHBoxLayout()
+        figures.setSpacing(6)
         self.count_label = QLabel(UNAVAILABLE)
+        self.total_caption = QLabel("Total")
+        figures.addWidget(self.count_label, 0, Qt.AlignBottom)
+        figures.addWidget(self.total_caption, 0, Qt.AlignBottom)
+        figures.addStretch(1)
         self.caption_label = QLabel(caption)
         self.caption_label.setWordWrap(True)
         self.action_label = QLabel(VIEW_DETAILS)
         for label in (self.icon_label, self.title_label, self.total_caption, self.count_label, self.caption_label, self.action_label):
             label.setTextFormat(Qt.PlainText)
             label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        col.addWidget(self.total_caption)
-        col.addWidget(self.count_label)
+        col.addLayout(figures)
         col.addWidget(self.caption_label)
-        col.addSpacing(4)
         col.addWidget(self.action_label)
         self.count: int | None = None
         self._restyle()
@@ -90,23 +90,24 @@ class DashboardCard(QPushButton, Themed):
     def _restyle(self) -> None:
         t = self.tokens
         state, soft, border = self._state, f"{self._state}_soft", f"{self._state}_border"
+        name = f"QPushButton#{self.objectName()}"
         self.setStyleSheet(
-            f"QPushButton#{self.objectName()} {{ background: {t['surface']}; border: {t['border_width']}px solid {t['border']}; "
+            f"{name} {{ background: {t['surface']}; border: {t['border_width']}px solid {t['border']}; border-left: 4px solid {t[state]}; "
             f"border-radius: {t['radius_lg']}px; text-align: left; }} "
-            f"QPushButton#{self.objectName()}:hover {{ border-color: {t[border]}; background: {t['surface_alt']}; }} "
-            f"QPushButton#{self.objectName()}:focus {{ border: {t['focus_width']}px solid {t['focus']}; }}")
-        self.icon_label.setPixmap(icons.icon_pixmap(self._icon, str(t[state]), 24))
+            f"{name}:hover {{ border: {t['border_width']}px solid {t[border]}; border-left: 4px solid {t[state]}; background: {t['surface_alt']}; }} "
+            f"{name}:focus {{ border: {t['focus_width']}px solid {t['focus']}; border-left: 4px solid {t[state]}; }}")
+        self.icon_label.setPixmap(icons.icon_pixmap(self._icon, str(t[state]), 20))
         self.icon_label.setAlignment(Qt.AlignCenter)
         self.icon_label.setStyleSheet(f"background: {t[soft]}; border-radius: {t['radius_md']}px;")
-        self.title_label.setStyleSheet(f"color: {t['text']}; font-size: {t['font_subtitle']}pt; font-weight: {t['weight_semibold']}; background: transparent;")
+        self.title_label.setStyleSheet(f"color: {t['text']}; font-size: {t['font_body']}pt; font-weight: {t['weight_semibold']}; background: transparent;")
         self.total_caption.setStyleSheet(f"color: {t['text_muted']}; font-size: {t['font_caption']}pt; background: transparent;")
-        self.count_label.setStyleSheet(f"color: {t[state]}; font-size: {int(t['font_kpi']) + 13}pt; font-weight: {t['weight_semibold']}; background: transparent;")
-        self.caption_label.setStyleSheet(f"color: {t['text_secondary']}; font-size: {t['font_body']}pt; background: transparent;")
-        self.action_label.setStyleSheet(f"color: {t['accent']}; font-size: {t['font_body']}pt; font-weight: {t['weight_semibold']}; background: transparent;")
+        self.count_label.setStyleSheet(f"color: {t[state]}; font-size: {int(t['font_kpi']) + 5}pt; font-weight: {t['weight_semibold']}; background: transparent;")
+        self.caption_label.setStyleSheet(f"color: {t['text_secondary']}; font-size: {t['font_caption']}pt; background: transparent;")
+        self.action_label.setStyleSheet(f"color: {t['accent']}; font-size: {t['font_caption']}pt; font-weight: {t['weight_semibold']}; background: transparent;")
 
 
 class CardsDashboardPage(QWidget, Themed):
-    """Stack: 0 = the two cards, 1 = a full-page detail view with a 'Back to Dashboard' button."""
+    """Stack: 0 = the three cards, 1 = a full-page detail view with a 'Back to Dashboard' button."""
 
     session_expired = Signal()
 
@@ -158,8 +159,9 @@ class CardsDashboardPage(QWidget, Themed):
         self.grid = QGridLayout()
         self.grid.setSpacing(20)
         self.nem_card = DashboardCard(tokens, "nem", NEM_TITLE, "purchase", "overdue", NEM_CAPTION)
-        self.qc_card = DashboardCard(tokens, "qc", QC_TITLE, "quality", "warning", QC_CAPTION_UNKNOWN)
-        self.cards = (self.nem_card, self.qc_card)
+        self.ready_card = DashboardCard(tokens, "ready", READY_TITLE, "inventory", "warning", READY_CAPTION)
+        self.aging_card = DashboardCard(tokens, "aging", AGING_TITLE, "quality", "overdue", AGING_CAPTION)
+        self.cards = (self.nem_card, self.ready_card, self.aging_card)
         self.status = QLabel("")
         self.status.setObjectName("cards_status")
         self.status.setTextFormat(Qt.PlainText)
@@ -170,8 +172,8 @@ class CardsDashboardPage(QWidget, Themed):
         col.addStretch(1)
         self.home.setWidget(canvas)
         self.stack.addWidget(self.home)
-        self._narrow: bool | None = None
-        self._layout_cards(False)
+        self._columns: int | None = None
+        self._layout_cards(3)
 
         # ---- detail ----------------------------------------------------------------------------------------------------------------
         self.detail_host = QWidget()
@@ -190,39 +192,43 @@ class CardsDashboardPage(QWidget, Themed):
         host.addWidget(self.detail_stack, 1)
         self.stack.addWidget(self.detail_host)
         self.nem_detail = DetailPage(tokens, NEM_TITLE, NemDelaysSection(tokens, api, runner))
-        self.qc_detail = DetailPage(tokens, QC_TITLE, IncomingQcSection(tokens, api, runner))
-        for page in (self.nem_detail, self.qc_detail):
+        self.ready_detail = DetailPage(tokens, READY_TITLE, IncomingQcSection(tokens, api, runner))
+        self.aging_detail = DetailPage(tokens, AGING_TITLE, StageAgingSection(tokens, api, runner))
+        self.details = {"nem": self.nem_detail, "ready": self.ready_detail, "aging": self.aging_detail}
+        for page in self.details.values():
             self.detail_stack.addWidget(page)
             page.session_expired.connect(self.session_expired)
         self.nem_card.clicked.connect(lambda: self.open_detail("nem"))
-        self.qc_card.clicked.connect(lambda: self.open_detail("qc"))
+        self.ready_card.clicked.connect(lambda: self.open_detail("ready"))
+        self.aging_card.clicked.connect(lambda: self.open_detail("aging"))
         self._restyle()
 
     # ---- layout ------------------------------------------------------------------------------------------------------------------
-    def _layout_cards(self, narrow: bool) -> None:
-        if narrow == self._narrow:
+    def _layout_cards(self, columns: int) -> None:
+        if columns == self._columns:
             return
-        self._narrow = narrow
+        self._columns = columns
         while self.grid.count():
             self.grid.takeAt(0)
         for i, card in enumerate(self.cards):
-            self.grid.addWidget(card, i if narrow else 0, 0 if narrow else i)
-        self.grid.setColumnStretch(0, 1)
-        self.grid.setColumnStretch(1, 0 if narrow else 1)
+            self.grid.addWidget(card, i // columns, i % columns)
+        for c in range(3):
+            self.grid.setColumnStretch(c, 1 if c < columns else 0)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        self._layout_cards(self.width() < NARROW_WIDTH)
+        w = self.width()
+        self._layout_cards(3 if w >= THREE_COLUMNS_FROM else 2 if w >= TWO_COLUMNS_FROM else 1)
 
     # ---- navigation ----------------------------------------------------------------------------------------------------------------
     @property
     def current_view(self) -> str:
         if self.stack.currentIndex() == 0:
             return "home"
-        return "nem" if self.detail_stack.currentWidget() is self.nem_detail else "qc"
+        return next(key for key, page in self.details.items() if page is self.detail_stack.currentWidget())
 
     def open_detail(self, key: str) -> None:
-        page = self.nem_detail if key == "nem" else self.qc_detail
+        page = self.details[key]
         self.detail_stack.setCurrentWidget(page)
         self.stack.setCurrentIndex(1)
         page.ensure_loaded()
@@ -242,7 +248,7 @@ class CardsDashboardPage(QWidget, Themed):
 
     def invalidate(self) -> None:
         self._generation += 1
-        for page in (self.nem_detail, self.qc_detail):
+        for page in self.details.values():
             page.invalidate()
 
     def reload_counts(self) -> None:
@@ -256,15 +262,21 @@ class CardsDashboardPage(QWidget, Themed):
         self._runner.submit(lambda: self._api.list_nem_delays(page=1, page_size=1),
                             lambda d: self._nem_ok(generation, d), lambda e: self._failed(generation, self.nem_card, e))
         self._runner.submit(lambda: self._api.list_incoming_qc_ready(page=1, page_size=1),
-                            lambda d: self._qc_ok(generation, d), lambda e: self._failed(generation, self.qc_card, e))
+                            lambda d: self._ready_ok(generation, d), lambda e: self._failed(generation, self.ready_card, e))
+        self._runner.submit(lambda: self._api.list_incoming_qc_aging(page=1, page_size=1),
+                            lambda d: self._aging_ok(generation, d), lambda e: self._failed(generation, self.aging_card, e))
 
     def _nem_ok(self, generation: int, data) -> None:
         if generation == self._generation:
             self.nem_card.set_count(data.total)
 
-    def _qc_ok(self, generation: int, data) -> None:
+    def _ready_ok(self, generation: int, data) -> None:
         if generation == self._generation:
-            self.qc_card.set_count(data.total, f"{data.reached_total:,} at 48 hours or more (dashboard-observed)")
+            self.ready_card.set_count(data.total, f"{data.reached_total:,} at 48 hours or more (observed)")
+
+    def _aging_ok(self, generation: int, data) -> None:
+        if generation == self._generation:
+            self.aging_card.set_count(data.total)
 
     def _failed(self, generation: int, card: DashboardCard, exc: BaseException) -> None:
         if generation != self._generation:

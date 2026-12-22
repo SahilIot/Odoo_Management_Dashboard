@@ -1,12 +1,4 @@
-"""HTTP client for the dashboard backend (httpx, synchronous; the GUI runs it on worker threads).
 
-Safety properties:
-  * Loopback-only: the base address is validated, and every request URL is re-checked before it is sent.
-  * The JWT is kept in memory only (a private attribute). It is never written to disk, logged, printed or put
-    in an exception, in ``repr`` or in a URL. Passwords are sent once in the login request body and not kept.
-  * No redirects are followed, environment proxy settings are ignored (trust_env=False), and cookies are not used.
-  * Responses are validated; error messages are fixed text and never include the server's body.
-"""
 from __future__ import annotations
 
 import threading
@@ -14,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from desktop.api import incoming_models, models, nem_models
+from desktop.api import aging_models, incoming_models, models, nem_models
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
 from desktop.config import DEFAULT_BACKEND_URL, BackendUrlError, is_loopback_host, validate_backend_url
@@ -157,6 +149,13 @@ class ApiClient:
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
             raise RejectedRequest()
         return nem_models.parse_nem_page(self._request("GET", "/purchases/receipts/nem-delayed", params={"page": page, "page_size": page_size}))
+
+    def list_incoming_qc_aging(self, *, page: int = 1, page_size: int = 25) -> aging_models.AgingPage:
+        """Incoming QC NEM quality alerts in their current stage for 3 days or more (read-only, one GET)."""
+        if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
+            raise RejectedRequest()
+        return aging_models.parse_aging_page(
+            self._request("GET", "/purchases/incoming-qc-nem/stage-aging", params={"page": page, "page_size": page_size}))
 
     def list_incoming_qc_ready(self, *, page: int = 1, page_size: int = 25) -> incoming_models.IncomingPage:
         """Incoming QC NEM receipts the dashboard has observed Ready for 48 hours or more (read-only, one GET)."""

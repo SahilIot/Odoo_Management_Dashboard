@@ -1,22 +1,4 @@
-"""TEST-ONLY plain-HTTP XML-RPC reader for the goods-receipt models ``stock.picking`` and ``stock.move``.
 
-THIS MODULE SENDS THE DATABASE NAME, USER ID AND API KEY WITHOUT ENCRYPTION. The project owner accepted that risk for the
-internal Odoo TEST server only (docs/test_http_transport_decision.md) and approved the Delayed Goods Receipts read in the Stage 2
-instruction. It is the sibling of ``odoo_test_http_read`` (purchase.order) and reuses ``odoo_test_http``'s pinned destination,
-one-attempt request, size/time limits, no-proxy/no-gzip rules and error mapping unchanged. It lives in scripts/, so nothing under
-app/ or desktop/ can import it. The HTTPS transport and every production protection are untouched.
-
-What it can do, and nothing else:
-  * models ``stock.picking`` and ``stock.move`` only;
-  * ``fields_get`` with the allow-listed attributes (used to check the approved fields against the real fields);
-  * ``search_read`` where
-      - the domain is the model's ONE fixed filter (incoming operations only), optionally followed by one id keyset clause
-        ``["id", ">", <positive integer>]``,
-      - the field list is a non-empty subset of that model's approved fields,
-      - ``order`` is exactly ``"id asc"`` and ``limit`` is 1 to 501, no other keyword is accepted;
-  * every other method (create, write, unlink, button_validate, action_confirm, read, search, ...) is refused.
-Credentials are held privately, are not in repr/str, cannot be pickled or copied, and never appear in an error.
-"""
 from __future__ import annotations
 
 import os
@@ -29,10 +11,11 @@ for _p in (os.path.dirname(_HERE), _HERE):
         sys.path.insert(0, _p)
 
 import odoo_test_http as _base  # noqa: E402
-from app.sync.approved_fields import RECEIPT_APPROVED_FIELDS, RECEIPT_DOMAIN_FILTERS, RECEIPT_MODELS  # noqa: E402
+from app.sync.approved_fields import (QUALITY_MODELS, RECEIPT_MODELS, SYNC_APPROVED_FIELDS as RECEIPT_APPROVED_FIELDS,  # noqa: E402
+                                      SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS)
 from app.sync.provider import ProviderError  # noqa: E402
 
-MODELS = RECEIPT_MODELS
+MODELS = RECEIPT_MODELS + QUALITY_MODELS      # since the stage-aging approval this reader also reads quality.alert.stage and quality.alert
 READ_METHODS = frozenset({"fields_get", "search_read"})
 MAX_LIMIT = 501
 MAX_ID = 2147483647
@@ -45,7 +28,7 @@ def _is_id(value: Any) -> bool:
 def check_search_read(model: str, args: Any, kwargs: Any) -> tuple[list, dict]:
     """Returns the validated (args, kwargs) or raises ProviderError('bad_request'). Pure; sends nothing."""
     bad = ProviderError("bad_request", "The search_read request is not on the approved shape.")
-    fixed = RECEIPT_DOMAIN_FILTERS[model]
+    fixed = RECEIPT_DOMAIN_FILTERS.get(model, [])      # a model without a fixed filter (the stage list) is read whole, keyset by id
     if not isinstance(args, list) or len(args) != 1 or not isinstance(args[0], list):
         raise bad
     domain = args[0]
@@ -96,7 +79,7 @@ class OdooTestHttpReceiptReader:
 
     def call(self, model: Any, method: Any, args: Any, kwargs: Any) -> Any:
         if not isinstance(model, str) or model not in MODELS:
-            raise ProviderError("model_not_allowed", "Only stock.picking and stock.move may be read by this transport.")
+            raise ProviderError("model_not_allowed", "Only stock.picking, stock.move, quality.alert and quality.alert.stage may be read by this transport.")
         if not isinstance(method, str) or method not in READ_METHODS:
             raise ProviderError("method_not_allowed", "Only fields_get and search_read are permitted by this transport.")
         if method == "fields_get":

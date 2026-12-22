@@ -1,12 +1,4 @@
-"""Per-model lists of fields the owner has approved for storage.
 
-Field names are never assumed: the owner approves them explicitly. Only ``purchase.order`` has an approved
-list (Stage A, exactly ten fields). Every other model's list is EMPTY on purpose: while a list is empty,
-nothing is stored for that model and a sync run for it fails with a clear message instead of guessing.
-An approved field is still checked against the live field catalogue before any sync (see
-``validate_approved_fields``), and relational fields keep to their id and display name (see
-``ID_AND_NAME_ONLY``).
-"""
 from __future__ import annotations
 
 ALLOWED_MODELS: tuple[str, ...] = (
@@ -54,15 +46,44 @@ RECEIPT_DOMAIN_FILTERS: dict[str, list] = {
                    ["picking_id.picking_type_id.name", "=", TRACKED_OPERATION_TYPE]],
 }
 
-SYNC_MODELS: tuple[str, ...] = ALLOWED_MODELS + RECEIPT_MODELS
-SYNC_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {**APPROVED_FIELDS, **RECEIPT_APPROVED_FIELDS}
+# ---- Incoming QC NEM stage aging (owner-approved after the Quality Alert investigation, 2026-12-22) ------------------------------
+# Quality Alerts of the company "NEW ERA MACHINES PVT. LTD." and the team "Incoming Quality Alerts", plus the stage list (to know which
+# stage closes an alert). Names were verified with fields_get on the test server. ``duration_tracking`` is Odoo's own computed
+# "Status time" (a JSON object: stage id -> seconds spent in that stage, the current stage counted up to the moment of the read).
+# It is read-only, not stored by Odoo, and is the only source of historical stage time because the tracking history itself is not
+# readable by the dashboard account. Relations keep to id and display name. ``quality.alert`` stays in ALLOWED_MODELS (department
+# models) with its EMPTY department list; these lists apply only to the synchroniser's combined SYNC_* views.
+QUALITY_MODELS: tuple[str, ...] = ("quality.alert.stage", "quality.alert")
+QUALITY_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {
+    "quality.alert.stage": ("id", "name", "sequence", "done", "write_date"),
+    "quality.alert": ("id", "name", "stage_id", "picking_id", "product_id", "team_id", "company_id", "create_date", "duration_tracking",
+                      "write_date"),
+}
+QUALITY_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {
+    "quality.alert": {"stage_id": "quality.alert.stage", "picking_id": "stock.picking", "product_id": "product.product",
+                      "team_id": "quality.alert.team", "company_id": "res.company"},
+}
+QUALITY_COMPANY = "NEW ERA MACHINES PVT. LTD."
+QUALITY_TEAM = "Incoming Quality Alerts"
+QUALITY_DOMAIN_FILTERS: dict[str, list] = {
+    "quality.alert": [["company_id.name", "=", QUALITY_COMPANY], ["team_id.name", "=", QUALITY_TEAM]],
+}
+# The only non-scalar stored field: a JSON object whose keys are whole-number stage ids (as text) and whose values are non-negative
+# numbers of seconds. Anything else is refused by the provider.
+JSON_FIELDS: frozenset[tuple[str, str]] = frozenset({("quality.alert", "duration_tracking")})
+MAX_JSON_ENTRIES = 64
+MAX_JSON_SECONDS = 10 * 365 * 86_400
+
+SYNC_MODELS: tuple[str, ...] = ALLOWED_MODELS + RECEIPT_MODELS + ("quality.alert.stage",)
+SYNC_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {**APPROVED_FIELDS, **RECEIPT_APPROVED_FIELDS, **QUALITY_APPROVED_FIELDS}
+SYNC_DOMAIN_FILTERS: dict[str, list] = {**RECEIPT_DOMAIN_FILTERS, **QUALITY_DOMAIN_FILTERS}
 
 # Relational fields that may only ever hold a record id and its display name: [id, "display name"] or empty.
 # Maps model -> {field: the only relation it may point at}. Nothing else about the related record is kept.
 ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {
     "purchase.order": {"partner_id": "res.partner", "user_id": "res.users", "currency_id": "res.currency"},
 }
-SYNC_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {**ID_AND_NAME_ONLY, **RECEIPT_ID_AND_NAME_ONLY}
+SYNC_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {**ID_AND_NAME_ONLY, **RECEIPT_ID_AND_NAME_ONLY, **QUALITY_ID_AND_NAME_ONLY}
 MAX_DISPLAY_NAME_LENGTH = 512
 # One field is allowed a longer display name: on a receipt, Odoo's ``purchase_id`` is a computed link through the receipt's moves and
 # its display name was observed at 1036 characters in the test data. A move's purchase-line name (531 characters observed) and product
@@ -94,3 +115,33 @@ def restrict_relation_value(value: object, max_length: int = MAX_DISPLAY_NAME_LE
                 and len(name) <= max_length):
             return [rec_id, name]
     raise ValueError("A relational value must be [id, display name] or empty.")
+
+
+def restrict_json_value(value: object) -> dict | None:
+    """Reduce a "Status time" value to ``{"<stage id>": seconds}`` or ``None`` (empty). Anything else raises ValueError.
+
+    Odoo may return the object itself or its JSON text; keys must be whole-number ids (as text), values non-negative finite numbers
+    (never booleans), at most MAX_JSON_ENTRIES entries. Nothing is trimmed: a malformed value is refused.
+    """
+    import json
+    import math
+    if value is False or value is None:
+        return None
+    if isinstance(value, str):
+        if len(value) > 4096:
+            raise ValueError("The JSON value is too long.")
+        try:
+            value = json.loads(value)
+        except ValueError:
+            raise ValueError("The JSON value is not valid.") from None
+    if not isinstance(value, dict) or len(value) > MAX_JSON_ENTRIES:
+        raise ValueError("A status-time value must be a small JSON object.")
+    out: dict[str, float | int] = {}
+    for key, seconds in value.items():
+        if not (isinstance(key, str) and key.isascii() and key.isdigit() and len(key) <= 10):
+            raise ValueError("A status-time key must be a stage id.")
+        if (isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds)
+                or seconds < 0 or seconds > MAX_JSON_SECONDS):
+            raise ValueError("A status-time value must be a non-negative number of seconds.")
+        out[key] = seconds
+    return out

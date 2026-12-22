@@ -1,19 +1,13 @@
-"""Read-only Odoo business-data client.
 
-It only ever issues the two read methods in ``READ_METHODS`` against the allowed models (the five department models and,
-since the Delayed Goods Receipts approval, stock.picking and stock.move), through an
-injected transport (an object with ``call(model, method, args, kwargs)``). This module has no network
-code and no SQL. It is a separate client from the frozen connector used for the MCP server.
-"""
 from __future__ import annotations
 
 import re
 from datetime import datetime
 from typing import Any, Protocol
 
-from app.sync.approved_fields import (FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, RECEIPT_DOMAIN_FILTERS,
+from app.sync.approved_fields import (FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, JSON_FIELDS, SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS,
                                       SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY as ID_AND_NAME_ONLY,
-                                      SYNC_MODELS as ALLOWED_MODELS, TECHNICAL_FIELDS, restrict_relation_value)
+                                      SYNC_MODELS as ALLOWED_MODELS, TECHNICAL_FIELDS, restrict_json_value, restrict_relation_value)
 from app.sync.approved_fields import FIELD_NAME_LENGTH_LIMITS, MAX_DISPLAY_NAME_LENGTH
 from app.sync.provider import FieldInfo, Page, ProviderError
 
@@ -226,10 +220,19 @@ def _shape(value: object) -> str:
 
 def restrict_relations(model: str, row: dict) -> dict:
     """Keep each id-and-name-only relational field to ``[id, display name]`` (or empty); refuse anything else."""
-    policy = ID_AND_NAME_ONLY.get(model)
-    if not policy:
+    policy = ID_AND_NAME_ONLY.get(model) or {}
+    json_fields = [f for m, f in JSON_FIELDS if m == model]
+    if not policy and not json_fields:
         return row
     out = dict(row)
+    for field in json_fields:
+        if field in out:
+            try:
+                out[field] = restrict_json_value(out[field])
+            except ValueError:
+                raise ProviderError("bad_response", f"Unexpected value in field '{field}' of a {model} record: {_shape(out[field])}.") from None
+    if not policy:
+        return out
     for name in policy:
         if name in out:
             try:
@@ -252,6 +255,9 @@ def validate_approved_fields(model: str, fields: tuple[str, ...], catalog: dict[
         if expected_relation is not None:
             if info.type != "many2one" or info.relation != expected_relation:
                 raise ProviderError("forbidden_field", f"Field '{name}' on {model} is not the expected relation.")
+        elif (model, name) in JSON_FIELDS:
+            if info.type != "json":
+                raise ProviderError("forbidden_field", f"Field '{name}' on {model} is not the expected JSON field.")
         elif info.type not in SCALAR_FIELD_TYPES:
             # Every relational (or otherwise unlisted) type needs an explicit id-and-name policy first.
             raise ProviderError("forbidden_field", f"Field '{name}' on {model} has a type that is not approved for storage.")

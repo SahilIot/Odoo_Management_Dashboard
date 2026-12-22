@@ -1,9 +1,4 @@
-"""The record-link check and the small validated pieces shared by the PO Receipt NEM parser.
 
-The backend builds each record link; this module re-checks it before the desktop will open it: same scheme and
-host as the configured web address the backend reports, the exact ``/web`` path, no query, no credentials, and a
-fragment that names the same positive integer id and the fixed goods-receipt model. Anything else is dropped.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -14,7 +9,8 @@ from desktop.api.errors import UnexpectedResponse
 from desktop.api.models import _mapping, _need
 
 RECEIPT_MODEL = "stock.picking"
-LINKABLE_MODELS = (RECEIPT_MODEL,)       # the only record type the desktop will ever open in the source system
+ALERT_MODEL = "quality.alert"
+LINKABLE_MODELS = (RECEIPT_MODEL, ALERT_MODEL)       # the only record types the desktop will ever open in the source system
 MAX_ID = 2_147_483_647
 LINK_UNAVAILABLE_TEXT = "This link could not be verified, so it is disabled."
 

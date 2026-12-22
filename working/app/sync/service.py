@@ -1,12 +1,4 @@
-"""Synchronisation service: copies approved Odoo fields from a provider into PostgreSQL.
 
-The service only sees a ``RecordProvider``; it never talks to Odoo itself. Each page is stored in its own
-transaction together with the cursor/watermark, so a failure leaves earlier committed pages and the
-previously cached records untouched (nothing is deleted or blanked on failure).
-
-Known limits: records deleted in Odoo are not detected; a full pass that stops at a cap restarts from the
-beginning on the next run; Odoo date strings are assumed to be 'YYYY-MM-DD HH:MM:SS' in UTC (unverified).
-"""
 from __future__ import annotations
 
 import time
@@ -22,7 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core import log as safe_log
 from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL,
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
-from app.sync import ready_tracking
+from app.sync import alert_tracking, ready_tracking
 from app.sync.approved_fields import SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_MODELS as ALLOWED_MODELS
 from app.sync.odoo_provider import validate_approved_fields
 from app.sync.provider import ProviderError, RecordProvider
@@ -137,6 +129,8 @@ class SyncService:
             status = self._run_pages(run_id, model, fields, mode, wm, counts, catalog)
             if status == STATUS_SUCCESS and model == ready_tracking.PICKING:
                 self._observe_ready()      # only after a COMPLETE successful pass: failed or partial runs never touch tracking
+            if status == STATUS_SUCCESS and model == alert_tracking.ALERT:
+                self._observe_alerts()
             self._finish_run(run_id, model, status, counts)
             safe_log.log_event("sync", 20 if status == STATUS_SUCCESS else 30, "sync_finished", model=model, mode=mode,
                                run_id=run_id, status=status, pages=counts["pages_fetched"], seen=counts["records_seen"],
@@ -151,6 +145,15 @@ class SyncService:
         except Exception as exc:  # message deliberately omits exception text (could hold secrets)
             return self._fail(run_id, model, mode, counts, "internal_error", f"Unexpected {type(exc).__name__}.", t0,
                               safe_log.exception_type(exc))
+
+    def _observe_alerts(self) -> None:
+        with self._sf() as s:
+            try:
+                alert_tracking.observe(s, self._clock())
+                s.commit()
+            except Exception:
+                s.rollback()
+                raise
 
     def _observe_ready(self) -> None:
         with self._sf() as s:

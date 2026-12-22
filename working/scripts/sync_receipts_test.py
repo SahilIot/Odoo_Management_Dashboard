@@ -1,18 +1,4 @@
-"""MANUAL, TEST-ONLY synchronisation of Odoo goods receipts (``stock.picking`` and ``stock.move``) into the local dashboard database.
 
-Dry run by default: with no options it prints the plan and does nothing (no prompt, no network, no database).
-``--execute`` performs ONE full synchronisation of each model, interactively, exactly like ``sync_purchase_orders_test.py``:
-local database check first, then the database name and user id, then ``YES`` and ``I ACCEPT PLAIN HTTP FOR TEST`` (the connection
-is NOT encrypted), the keyless ``common.version()`` request, and only then the API key with hidden input.
-
-Odoo side (TEST only, pinned to http://192.168.1.4:8080): models ``stock.picking`` and ``stock.move`` only, INCOMING operations only
-(the filter ``picking_type_code = 'incoming'`` is fixed in code and cannot be changed), ``fields_get`` once per model and
-``search_read`` pages with exactly the approved fields. Nothing is created, changed, validated or deleted in Odoo; no chatter,
-attachment or employee data is read. Local side: upserts into ``odoo_records``, so running it again is safe. Records deleted in
-Odoo are NOT removed here. The summary prints counts only: no receipt numbers, suppliers or products, and no credentials.
-
-Environment variable NAMES used (values are never printed): DASHBOARD_JWT_SECRET, DASHBOARD_DEV_DATABASE_URL (no password in it).
-"""
 from __future__ import annotations
 
 import argparse
@@ -33,7 +19,8 @@ from sqlalchemy import func, select  # noqa: E402
 from app.models.tracking import PickingReadyTracking  # noqa: E402
 from app.db.session import make_engine, make_session_factory  # noqa: E402
 from app.purchases import nem_delays  # noqa: E402
-from app.sync.approved_fields import RECEIPT_APPROVED_FIELDS, RECEIPT_DOMAIN_FILTERS, RECEIPT_MODELS  # noqa: E402
+from app.sync.approved_fields import (QUALITY_MODELS, RECEIPT_APPROVED_FIELDS, RECEIPT_DOMAIN_FILTERS, RECEIPT_MODELS,  # noqa: E402
+                                      SYNC_APPROVED_FIELDS, SYNC_DOMAIN_FILTERS)
 from app.sync.odoo_provider import OdooReadOnlyProvider  # noqa: E402
 from app.sync.provider import ProviderError  # noqa: E402
 from app.sync.service import SyncRefused, SyncService  # noqa: E402
@@ -47,11 +34,14 @@ from verify_purchase_metadata_http import ACK_PHRASE, HTTP_RISK_NOTE, MAX_UID_AT
 MAX_PAGES, MAX_RECORDS = 2000, 300_000
 
 
-def plan_lines(page_size: int) -> list[str]:
+MODEL_SETS = {"receipts": RECEIPT_MODELS, "quality": QUALITY_MODELS}
+
+
+def plan_lines(page_size: int, models=RECEIPT_MODELS) -> list[str]:
     lines = [f"Destination : {PINNED_BASE_URL}  (Odoo TEST only, plain HTTP, pinned in code)",
              f"Database    : {EXPECTED_DATABASE}  (you must type it)"]
-    for model in RECEIPT_MODELS:
-        lines.append(f"Model       : {model}, read-only, filter {RECEIPT_DOMAIN_FILTERS[model]}  fields: {', '.join(RECEIPT_APPROVED_FIELDS[model])}")
+    for model in models:
+        lines.append(f"Model       : {model}, read-only, filter {SYNC_DOMAIN_FILTERS.get(model, 'none (whole list)')}  fields: {', '.join(SYNC_APPROVED_FIELDS[model])}")
     lines += [
         f"Requests    : 1 keyless version(); per model 1 fields_get then search_read pages of {page_size} rows (keyset paging by id)",
         "Odoo writes : none. No create, write, unlink, validate or confirm; no other model; no chatter, activities, attachments or employees",
@@ -59,6 +49,17 @@ def plan_lines(page_size: int) -> list[str]:
         f"Limits      : at most {MAX_PAGES} pages and {MAX_RECORDS} records per model; hitting a limit is reported as PARTIAL, not success",
         "Environment : DASHBOARD_JWT_SECRET and DASHBOARD_DEV_DATABASE_URL must be set (names only; values never shown)"]
     return lines
+
+
+def summarise_quality(sf, out) -> None:
+    from datetime import datetime, timezone
+    from app.models.tracking import AlertStageTracking
+    from app.purchases import stage_aging
+    scope = DepartmentScope.for_user(Role.ADMINISTRATOR, None)
+    with sf() as session:
+        tracked = session.scalar(select(func.count()).select_from(AlertStageTracking)) or 0
+        listed = stage_aging.listing(session, scope, datetime.now(timezone.utc), 1, 1).total
+    print(f"Incoming QC NEM alerts tracked: {tracked}; in their current stage for 72 hours or more (not Solved): {listed}", file=out)
 
 
 def summarise_local(sf, out) -> None:
@@ -91,6 +92,8 @@ def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_fac
     out, err = out or sys.stdout, err or sys.stderr
     parser = argparse.ArgumentParser(description="Manual TEST-only goods-receipt synchronisation (dry run by default).")
     parser.add_argument("--execute", action="store_true", help="really contact the Odoo TEST server (default: dry run)")
+    parser.add_argument("--models", choices=sorted(MODEL_SETS), default="receipts",
+                        help="receipts (default): stock.picking and stock.move; quality: quality.alert.stage and quality.alert (Incoming QC NEM stage aging)")
     parser.add_argument("--page-size", type=int, default=DEFAULT_PAGE_SIZE, help=f"rows per request, 1-{MAX_SCRIPT_PAGE_SIZE}")
     try:
         args = parser.parse_args(argv)
@@ -100,7 +103,7 @@ def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_fac
         print(f"--page-size must be between 1 and {MAX_SCRIPT_PAGE_SIZE}.", file=err)
         return EXIT_USAGE
     if not args.execute:
-        for line in plan_lines(args.page_size):
+        for line in plan_lines(args.page_size, MODEL_SETS[args.models]):
             print(line, file=out)
         print("\n" + HTTP_RISK_NOTE, file=out)
         print("\nDry run: no prompts were shown and nothing was sent or stored.", file=out)
@@ -150,7 +153,7 @@ def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_
         print("Too many invalid user ids. Stopped: no API key was requested and nothing was sent.", file=err)
         return EXIT_FATAL
     print("\n=== Plan (nothing has been sent yet) ===", file=out)
-    for line in plan_lines(args.page_size):
+    for line in plan_lines(args.page_size, MODEL_SETS[args.models]):
         print(line, file=out)
     print("\n" + HTTP_RISK_NOTE, file=out)
     if _ask("\nType YES to continue, anything else cancels: ", input_fn) != "YES":
@@ -184,7 +187,7 @@ def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_
             counting = _CountingProvider(OdooReadOnlyProvider(transport))
             service = SyncService(sf, counting, page_size=args.page_size, max_pages=MAX_PAGES, max_records=MAX_RECORDS)
             results = []
-            for model in RECEIPT_MODELS:                     # receipts first, then their products
+            for model in MODEL_SETS[args.models]:            # receipts first, then their products (quality: the stage list, then the alerts)
                 result = service.sync_model(model, force_full=True)
                 results.append((model, result))
                 if result.status != "success":
@@ -206,9 +209,9 @@ def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_
                   f"(inserted {result.records_inserted}, updated {result.records_updated})  pages={result.pages_fetched}", file=out)
             if not complete and getattr(result, "error_message", None):
                 print(f"    reason: {result.error_message}", file=out)      # fixed text from the provider; never record values
-        summarise_local(sf, out)
+        (summarise_quality if args.models == "quality" else summarise_local)(sf, out)
         print("\nTransport was PLAIN HTTP, not encrypted. Revoke or rotate the API key you used.", file=out)
-        print("Records deleted in Odoo are not removed locally. Press Refresh in the PO Receipt NEM delays section to see the data.", file=out)
+        print("Records deleted in Odoo are not removed locally. Press Refresh in the dashboard to see the data.", file=out)
         return EXIT_OK if ok else EXIT_FATAL
     finally:
         secret = None  # noqa: F841
