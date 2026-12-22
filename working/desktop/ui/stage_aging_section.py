@@ -19,7 +19,7 @@ from desktop.workers import TaskRunner
 
 Tokens = Mapping[str, object]
 
-HEADING = "Incoming QC NEM — Stage Aging"
+HEADING = "Incoming Quality Alert — Stage Aging"
 PAGE_SIZE = 25
 HEADERS = ("Alert", "Purchase order", "Receipt", "Supplier", "Product", "Current QC stage", "Stage entry date", "Days in current stage",
            "Open in Odoo")
@@ -29,7 +29,7 @@ OPEN_TEXT = "Open in Odoo"
 STATUS_MARK = " *"
 NOT_CONNECTED_TEXT = "This section is not connected to the service."
 NO_BASE_TEXT = "Open in Odoo links are off: the web address of the source system is not configured on the service. Set it there and restart the service."
-EMPTY_TEXT = "No Incoming QC NEM alert has been in its current stage for 3 days or more."
+EMPTY_TEXT = "No Incoming Quality Alert has been in its current stage for 3 days or more."
 OBSERVED_NOTE = ("Only alerts that have stayed in their current stage for 3 days (72 hours) or more are listed; Solved alerts are not. The time in the "
                  "stage is counted from the moment the alert entered that stage and restarts whenever the stage changes. A time marked * comes "
                  "from Odoo's own status time, which adds up earlier visits to the same stage, so it can be longer than the latest stay.")
@@ -63,7 +63,7 @@ class StageAgingSection(QWidget, Themed):
         self._init_theme(tokens)
         self._api, self._runner, self._opener = api, runner, opener
         self.setObjectName("stage_aging_section")
-        self.setAccessibleName("Incoming QC NEM stage aging")
+        self.setAccessibleName("Incoming Quality Alert stage aging")
         self.loaded = False
         self.loading = False
         self.requests_started = 0
@@ -107,7 +107,7 @@ class StageAgingSection(QWidget, Themed):
         col.addWidget(self.message)
         self.table = QTableWidget(0, len(HEADERS))
         self.table.setObjectName("aging_table")
-        self.table.setAccessibleName("Incoming QC NEM stage aging")
+        self.table.setAccessibleName("Incoming Quality Alert stage aging")
         self.table.setHorizontalHeaderLabels(HEADERS)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)

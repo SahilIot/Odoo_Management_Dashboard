@@ -59,7 +59,7 @@ def summarise_quality(sf, out) -> None:
     with sf() as session:
         tracked = session.scalar(select(func.count()).select_from(AlertStageTracking)) or 0
         listed = stage_aging.listing(session, scope, datetime.now(timezone.utc), 1, 1).total
-    print(f"Incoming QC NEM alerts tracked: {tracked}; in their current stage for 72 hours or more (not Solved): {listed}", file=out)
+    print(f"Incoming Quality Alerts tracked: {tracked}; in their current stage for 72 hours or more (not Solved): {listed}", file=out)
 
 
 def summarise_local(sf, out) -> None:

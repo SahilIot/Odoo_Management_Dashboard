@@ -12,6 +12,7 @@ from desktop.api.client import ApiClient
 from desktop.api.errors import ApiError, SessionExpired
 from desktop.ui import icons
 from desktop.ui.detail_page import DetailPage
+from desktop.ui.gr_entries_section import GrEntriesSection
 from desktop.ui.incoming_qc_section import IncomingQcSection
 from desktop.ui.nem_delays_section import NemDelaysSection
 from desktop.ui.responsive import CONTENT_MAX_WIDTH, PAGE_PADDING
@@ -24,14 +25,16 @@ Tokens = Mapping[str, object]
 HOME_TITLE = "Odoo Dashboard"
 NEM_TITLE = "PO Receipt NEM — Delayed Orders"
 READY_TITLE = "Incoming QC NEM — Ready Receipts"
-AGING_TITLE = "Incoming QC NEM — Stage Aging"
+AGING_TITLE = "Incoming Quality Alert — Stage Aging"
 NEM_CAPTION = "Ready receipts with a Delay Count of 5 or more"
 READY_CAPTION = "Ready Incoming QC NEM receipts"
 AGING_CAPTION = "Alerts in their current stage for 3 days or more"
+GR_TITLE = "GR Entries — Pending 3+ Days"
+GR_CAPTION = "Open GR entries created 3 days or more ago"
 VIEW_DETAILS = "View Details →"
 BACK_TEXT = "← Back to Dashboard"
 UNAVAILABLE = "—"
-THREE_COLUMNS_FROM, TWO_COLUMNS_FROM = 900, 600      # three cards in a row from this width, two from this one, otherwise one per row
+FOUR_COLUMNS_FROM, TWO_COLUMNS_FROM = 1180, 600      # four cards in a row from this width, two per row from this one, otherwise one per row
 
 
 class DashboardCard(QPushButton, Themed):
@@ -107,7 +110,7 @@ class DashboardCard(QPushButton, Themed):
 
 
 class CardsDashboardPage(QWidget, Themed):
-    """Stack: 0 = the three cards, 1 = a full-page detail view with a 'Back to Dashboard' button."""
+    """Stack: 0 = the four cards, 1 = a full-page detail view with a 'Back to Dashboard' button."""
 
     session_expired = Signal()
 
@@ -161,7 +164,8 @@ class CardsDashboardPage(QWidget, Themed):
         self.nem_card = DashboardCard(tokens, "nem", NEM_TITLE, "purchase", "overdue", NEM_CAPTION)
         self.ready_card = DashboardCard(tokens, "ready", READY_TITLE, "inventory", "warning", READY_CAPTION)
         self.aging_card = DashboardCard(tokens, "aging", AGING_TITLE, "quality", "overdue", AGING_CAPTION)
-        self.cards = (self.nem_card, self.ready_card, self.aging_card)
+        self.gr_card = DashboardCard(tokens, "gr", GR_TITLE, "receipt", "normal", GR_CAPTION)
+        self.cards = (self.nem_card, self.ready_card, self.aging_card, self.gr_card)
         self.status = QLabel("")
         self.status.setObjectName("cards_status")
         self.status.setTextFormat(Qt.PlainText)
@@ -173,7 +177,7 @@ class CardsDashboardPage(QWidget, Themed):
         self.home.setWidget(canvas)
         self.stack.addWidget(self.home)
         self._columns: int | None = None
-        self._layout_cards(3)
+        self._layout_cards(4)
 
         # ---- detail ----------------------------------------------------------------------------------------------------------------
         self.detail_host = QWidget()
@@ -194,13 +198,15 @@ class CardsDashboardPage(QWidget, Themed):
         self.nem_detail = DetailPage(tokens, NEM_TITLE, NemDelaysSection(tokens, api, runner))
         self.ready_detail = DetailPage(tokens, READY_TITLE, IncomingQcSection(tokens, api, runner))
         self.aging_detail = DetailPage(tokens, AGING_TITLE, StageAgingSection(tokens, api, runner))
-        self.details = {"nem": self.nem_detail, "ready": self.ready_detail, "aging": self.aging_detail}
+        self.gr_detail = DetailPage(tokens, GR_TITLE, GrEntriesSection(tokens, api, runner))
+        self.details = {"nem": self.nem_detail, "ready": self.ready_detail, "aging": self.aging_detail, "gr": self.gr_detail}
         for page in self.details.values():
             self.detail_stack.addWidget(page)
             page.session_expired.connect(self.session_expired)
         self.nem_card.clicked.connect(lambda: self.open_detail("nem"))
         self.ready_card.clicked.connect(lambda: self.open_detail("ready"))
         self.aging_card.clicked.connect(lambda: self.open_detail("aging"))
+        self.gr_card.clicked.connect(lambda: self.open_detail("gr"))
         self._restyle()
 
     # ---- layout ------------------------------------------------------------------------------------------------------------------
@@ -212,13 +218,13 @@ class CardsDashboardPage(QWidget, Themed):
             self.grid.takeAt(0)
         for i, card in enumerate(self.cards):
             self.grid.addWidget(card, i // columns, i % columns)
-        for c in range(3):
+        for c in range(4):
             self.grid.setColumnStretch(c, 1 if c < columns else 0)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         w = self.width()
-        self._layout_cards(3 if w >= THREE_COLUMNS_FROM else 2 if w >= TWO_COLUMNS_FROM else 1)
+        self._layout_cards(4 if w >= FOUR_COLUMNS_FROM else 2 if w >= TWO_COLUMNS_FROM else 1)
 
     # ---- navigation ----------------------------------------------------------------------------------------------------------------
     @property
@@ -265,6 +271,8 @@ class CardsDashboardPage(QWidget, Themed):
                             lambda d: self._ready_ok(generation, d), lambda e: self._failed(generation, self.ready_card, e))
         self._runner.submit(lambda: self._api.list_incoming_qc_aging(page=1, page_size=1),
                             lambda d: self._aging_ok(generation, d), lambda e: self._failed(generation, self.aging_card, e))
+        self._runner.submit(lambda: self._api.list_gr_pending(page=1, page_size=1),
+                            lambda d: self._gr_ok(generation, d), lambda e: self._failed(generation, self.gr_card, e))
 
     def _nem_ok(self, generation: int, data) -> None:
         if generation == self._generation:
@@ -273,6 +281,10 @@ class CardsDashboardPage(QWidget, Themed):
     def _ready_ok(self, generation: int, data) -> None:
         if generation == self._generation:
             self.ready_card.set_count(data.total, f"{data.reached_total:,} at 48 hours or more (observed)")
+
+    def _gr_ok(self, generation: int, data) -> None:
+        if generation == self._generation:
+            self.gr_card.set_count(data.total)
 
     def _aging_ok(self, generation: int, data) -> None:
         if generation == self._generation:

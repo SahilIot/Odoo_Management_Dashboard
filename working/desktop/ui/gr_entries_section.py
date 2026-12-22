@@ -1,0 +1,252 @@
+
+from __future__ import annotations
+
+from typing import Callable, Mapping
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
+
+from desktop.api.client import ApiClient
+from desktop.api.errors import ApiError, SessionExpired
+from desktop.api.purchase_models import LINK_UNAVAILABLE_TEXT, RECEIPT_MODEL, validate_record_link
+from desktop.ui.clean import style_table
+from desktop.ui.nem_delays_section import DASH, LINK_COLUMN_WIDTH, as_of_text, default_opener, link_item, order_id_at
+from desktop.ui.stage_aging_section import ist_datetime
+from desktop.ui.widgets import LoadingState, Themed
+from desktop.workers import TaskRunner
+
+Tokens = Mapping[str, object]
+
+HEADING = "GR Entries — Pending 3+ Days"
+PAGE_SIZE = 25
+HEADERS = ("GR entry", "Purchase order", "Supplier", "Creation date", "Days pending", "Current status", "Source location",
+           "Destination location", "Open in Odoo")
+OPEN_COLUMN = len(HEADERS) - 1
+DAYS_COLUMN = 4
+CREATED_COLUMN = 3
+OPEN_TEXT = "Open in Odoo"
+NOT_CONNECTED_TEXT = "This section is not connected to the service."
+NO_BASE_TEXT = "Open in Odoo links are off: the web address of the source system is not configured on the service. Set it there and restart the service."
+EMPTY_TEXT = "No GR entry has been pending for 3 days or more."
+
+
+class GrEntriesSection(QWidget, Themed):
+    session_expired = Signal()
+
+    def __init__(self, tokens: Tokens, api: ApiClient | None = None, runner: TaskRunner | None = None, parent: QWidget | None = None,
+                 *, opener: Callable[[str], bool] = default_opener):
+        super().__init__(parent)
+        self._init_theme(tokens)
+        self._api, self._runner, self._opener = api, runner, opener
+        self.setObjectName("gr_entries_section")
+        self.setAccessibleName("GR entries pending 3+ days")
+        self.loaded = False
+        self.loading = False
+        self.requests_started = 0
+        self.page = 1
+        self.pages = 1
+        self.total = 0
+        self.rows: tuple = ()
+        self.link_base: str | None = None
+        self._generation = 0
+
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(10)
+        top = QHBoxLayout()
+        self.heading = QLabel(HEADING)
+        self.heading.setObjectName("gr_heading")
+        self.heading.setTextFormat(Qt.PlainText)
+        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.setAccessibleName("Refresh GR entries")
+        self.refresh_button.clicked.connect(self.reload)
+        top.addWidget(self.heading, 1)
+        top.addWidget(self.refresh_button, 0, Qt.AlignVCenter)
+        col.addLayout(top)
+        self.count_label = QLabel("")
+        self.count_label.setObjectName("gr_count")
+        self.count_label.setTextFormat(Qt.PlainText)
+        col.addWidget(self.count_label)
+        self.loading_state = LoadingState("Loading…", tokens)
+        self.loading_state.hide()
+        col.addWidget(self.loading_state)
+        self.message = QLabel("")
+        self.message.setObjectName("gr_message")
+        self.message.setTextFormat(Qt.PlainText)
+        self.message.setWordWrap(True)
+        self.message.hide()
+        col.addWidget(self.message)
+        self.table = QTableWidget(0, len(HEADERS))
+        self.table.setObjectName("gr_table")
+        self.table.setAccessibleName("GR entries pending 3+ days")
+        self.table.setHorizontalHeaderLabels(HEADERS)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.verticalHeader().setVisible(False)
+        # Every column always fits the window: the sideways scroll bar is off, the text columns share the width (long text is cut with
+        # "…" and shown in full as a tooltip), and the link column keeps a fixed width so it can never be pushed out of sight.
+        header = self.table.horizontalHeader()
+        header.setStretchLastSection(False)
+        for i in range(len(HEADERS) - 1):
+            header.setSectionResizeMode(i, QHeaderView.ResizeToContents if i in (DAYS_COLUMN, CREATED_COLUMN) else QHeaderView.Stretch)
+        header.setSectionResizeMode(OPEN_COLUMN, QHeaderView.Fixed)
+        self.table.setColumnWidth(OPEN_COLUMN, LINK_COLUMN_WIDTH)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.table.setTextElideMode(Qt.ElideRight)
+        self.table.setWordWrap(False)
+        self.table.setMinimumHeight(260)
+        self.table.cellClicked.connect(self._cell_clicked)
+        col.addWidget(self.table)
+        self.paging = QWidget()
+        paging = QHBoxLayout(self.paging)
+        paging.setContentsMargins(0, 0, 0, 0)
+        self.page_label = QLabel("")
+        self.page_label.setTextFormat(Qt.PlainText)
+        self.prev_button = QPushButton("Previous")
+        self.next_button = QPushButton("Next")
+        self.prev_button.clicked.connect(lambda: self._go(self.page - 1))
+        self.next_button.clicked.connect(lambda: self._go(self.page + 1))
+        paging.addWidget(self.page_label, 1)
+        paging.addWidget(self.prev_button)
+        paging.addWidget(self.next_button)
+        self.paging.hide()                                       # paging is shown only when there is more than one page
+        col.addWidget(self.paging)
+        self._restyle()
+        if api is None or runner is None:
+            self.count_label.setText(NOT_CONNECTED_TEXT)
+            self.refresh_button.setEnabled(False)
+
+    # ---- page interface ------------------------------------------------------------------------------------------------------
+    @property
+    def connected(self) -> bool:
+        return self._api is not None and self._runner is not None
+
+    def ensure_loaded(self) -> None:
+        if self.connected and not self.loaded and not self.loading and self.requests_started == 0:
+            self.reload()
+
+    def invalidate(self) -> None:
+        self._generation += 1
+        self.loading = False
+        self.loading_state.stop()
+        self.loading_state.hide()
+        if self.connected:
+            self.refresh_button.setEnabled(True)
+
+    def reload(self) -> None:
+        if not self.connected:
+            return
+        self.page = 1
+        self._request()
+
+    def _request(self) -> None:
+        self._generation += 1
+        generation, page = self._generation, self.page
+        self.loading = True
+        self.requests_started += 1
+        self.refresh_button.setEnabled(False)
+        self.loading_state.show()
+        self.loading_state.start()
+        self._runner.submit(lambda: self._api.list_gr_pending(page=page, page_size=PAGE_SIZE),
+                            lambda data: self._ok(generation, data), lambda exc: self._failed(generation, exc))
+
+    def _finish(self) -> None:
+        self.loading = False
+        self.loaded = True
+        self.refresh_button.setEnabled(True)
+        self.loading_state.stop()
+        self.loading_state.hide()
+
+    def _ok(self, generation: int, data) -> None:
+        if generation != self._generation:
+            return
+        self._finish()
+        self.rows, self.total, self.pages, self.link_base = data.items, data.total, max(1, data.pages), data.link.base
+        self.page = min(max(1, data.page), self.pages)
+        self.message.hide()
+        self._fill()
+        self.count_label.setText(f"{self.total:,} matching GR entry(ies)" + (f"  ·  {as_of_text(data.as_of)}" if data.as_of else ""))
+        if data.truncated:
+            self.message.setText("The cache holds only the first part of the receipts, so some entries may be missing.")
+            self.message.show()
+        if not data.items:
+            self.message.setText(EMPTY_TEXT)
+            self.message.show()
+        elif data.link.base is None:
+            self.message.setText(NO_BASE_TEXT)                      # say why no row has a link, instead of showing nothing
+            self.message.show()
+        self.table.setVisible(bool(data.items))
+        self._set_paging()
+
+    def _failed(self, generation: int, exc: BaseException) -> None:
+        if generation != self._generation:
+            return
+        self._finish()
+        if isinstance(exc, SessionExpired):
+            self.session_expired.emit()
+            return
+        self.rows, self.total = (), 0
+        self.table.setRowCount(0)
+        self.table.hide()
+        self.count_label.setText("")
+        self.message.setText("Error: " + (exc.message if isinstance(exc, ApiError) else "Something went wrong.") + " Use Refresh to try again.")
+        self.message.show()
+        self.paging.hide()
+
+    def _fill(self) -> None:
+        t = self.table
+        t.setRowCount(len(self.rows))
+        for r, o in enumerate(self.rows):
+            cells = (o.number or "No number", o.purchase_order or DASH, o.supplier or "No supplier", ist_datetime(o.created), f"{o.days_pending:,}",
+                     o.state_label, o.source_location or DASH, o.destination_location or DASH)
+            for ci, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                item.setToolTip(text)
+                if ci == DAYS_COLUMN:
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                t.setItem(r, ci, item)
+            if o.link is not None:
+                t.setItem(r, OPEN_COLUMN, link_item(OPEN_TEXT, o.id, self.tokens))
+            else:
+                unavailable = QTableWidgetItem("Link off")
+                unavailable.setFlags(unavailable.flags() & ~Qt.ItemIsEditable)
+                unavailable.setToolTip(NO_BASE_TEXT if self.link_base is None else LINK_UNAVAILABLE_TEXT)
+                t.setItem(r, OPEN_COLUMN, unavailable)
+        t.resizeRowsToContents()
+
+    # ---- the link ------------------------------------------------------------------------------------------------------------------
+    def _cell_clicked(self, row: int, column: int) -> None:
+        if column == OPEN_COLUMN:
+            self.open_row(row)
+
+    def open_row(self, row: int) -> bool:
+        """Open the GR entry of this table row in the source system. The link is re-validated against the row's own record id."""
+        record_id = order_id_at(self.table, row, OPEN_COLUMN)
+        match = next((o for o in self.rows if o.id == record_id), None) if record_id is not None else None
+        if match is None or match.link is None:
+            return False
+        checked = validate_record_link(match.link, match.id, self.link_base, RECEIPT_MODEL)
+        return bool(self._opener(checked)) if checked is not None else False
+
+    # ---- paging ----------------------------------------------------------------------------------------------------------------------
+    def _go(self, page: int) -> None:
+        if 1 <= page <= self.pages and page != self.page and self.connected:
+            self.page = page
+            self._request()
+
+    def _set_paging(self) -> None:
+        self.paging.setVisible(self.pages > 1)
+        self.page_label.setText(f"Page {self.page:,} of {self.pages:,}")
+        self.prev_button.setEnabled(self.page > 1)
+        self.next_button.setEnabled(self.page < self.pages)
+
+    def _restyle(self) -> None:
+        t = self.tokens
+        self.heading.setStyleSheet(f"color: {t['text']}; font-size: {t['font_subtitle']}pt; font-weight: {t['weight_semibold']}; background: transparent;")
+        self.count_label.setStyleSheet(f"color: {t['text_secondary']}; font-size: {t['font_body']}pt; background: transparent;")
+        self.page_label.setStyleSheet(f"color: {t['text_secondary']}; font-size: {t['font_body']}pt; background: transparent;")
+        self.message.setStyleSheet(f"color: {t['text_secondary']}; font-size: {t['font_body']}pt; background: transparent;")
+        style_table(self.table, t)

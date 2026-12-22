@@ -1,9 +1,4 @@
-"""A small custom icon set drawn with ``QPainterPath`` (Stage 7B.1a): no icon files, no icon library, no emoji.
 
-Every icon is drawn on a 24 x 24 grid with one stroke width, round caps and joins, so the set looks consistent at 14-32 px. Colours
-are never chosen here: callers pass a colour (usually a theme token such as ``tokens["text_secondary"]``), so one icon can be
-recoloured for any theme. ``themed_icon`` and ``IconProvider`` do that lookup from a token mapping.
-"""
 from __future__ import annotations
 
 import math
@@ -171,6 +166,10 @@ def _inventory(p):
     _rr(p, 3.5, 8, 17, 12.5, 1.5); _polyline(p, 3.5, 8, 12, 3.5, 20.5, 8); _polyline(p, 12, 3.5, 12, 20.5)
 
 
+def _receipt(p):
+    _rr(p, 5, 3.5, 14, 17, 1.5); _line(p, 8.5, 8, 15.5, 8); _line(p, 8.5, 11.5, 15.5, 11.5); _polyline(p, 9.5, 15, 12, 17.5, 14.5, 15)
+
+
 def _departments(p):
     _rr(p, 4, 3.5, 11, 17, 1.5); _rr(p, 15, 10, 5, 10.5, 1.5)
     for y in (8, 12, 16):
@@ -183,7 +182,7 @@ _DRAWERS: dict[str, Callable[[QPainter], None]] = {
     "settings": _settings, "user": _user, "chevron": _chevron_right, "chevron_right": _chevron_right, "chevron_left": _chevron_left,
     "chevron_down": _chevron_down, "chevron_up": _chevron_up, "check": _check, "close": _close, "sun": _sun, "moon": _moon,
     "system": _system, "project": _project, "maintenance": _maintenance, "quality": _quality, "helpdesk": _helpdesk,
-    "users": _users, "departments": _departments, "inventory": _inventory,
+    "users": _users, "departments": _departments, "inventory": _inventory, "receipt": _receipt,
 }
 ICON_NAMES: tuple[str, ...] = tuple(_DRAWERS)
 

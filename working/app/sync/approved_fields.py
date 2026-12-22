@@ -24,13 +24,13 @@ APPROVED_FIELDS["purchase.order"] = PURCHASE_ORDER_APPROVED_FIELDS
 RECEIPT_MODELS: tuple[str, ...] = ("stock.picking", "stock.move")
 RECEIPT_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {
     "stock.picking": ("id", "name", "state", "delayed_count", "scheduled_date", "date_done", "create_date", "origin",
-                      "picking_type_id", "picking_type_code", "partner_id", "location_dest_id", "user_id", "purchase_id",
-                      "write_date"),
+                      "picking_type_id", "picking_type_code", "partner_id", "location_id", "location_dest_id", "user_id",
+                      "purchase_id", "write_date"),
     "stock.move": ("id", "picking_id", "product_id", "product_uom", "product_uom_qty", "quantity", "purchase_line_id"),
 }
 # Relational receipt fields: id and display name only (the relation each one must point at is checked against the live fields).
 RECEIPT_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {
-    "stock.picking": {"picking_type_id": "stock.picking.type", "partner_id": "res.partner", "location_dest_id": "stock.location",
+    "stock.picking": {"picking_type_id": "stock.picking.type", "partner_id": "res.partner", "location_id": "stock.location", "location_dest_id": "stock.location",
                       "user_id": "res.users", "purchase_id": "purchase.order"},
     "stock.move": {"picking_id": "stock.picking", "product_id": "product.product", "product_uom": "uom.uom",
                    "purchase_line_id": "purchase.order.line"},
@@ -40,8 +40,12 @@ RECEIPT_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {
 # Moves are selected through their receipt. Every term is plain text, so the filter is easy to validate exactly. Anything else is
 # refused by the provider. ``picking_type_id.name`` is the standard operation-type name field (not yet confirmed on the test server).
 TRACKED_OPERATION_TYPE = "Incoming QC NEM"
+# The Goods Receipt (GR) entries are the pickings of the operation type "PO RETURNS (GR) NEM" (seen in the Odoo Inventory overview, 2026-12-22);
+# they are not "incoming" operations, so the type name is added to the fixed picking filter (stock.move is unchanged).
+GR_OPERATION_TYPE = "PO RETURNS (GR) NEM"
 RECEIPT_DOMAIN_FILTERS: dict[str, list] = {
-    "stock.picking": ["|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE]],
+    "stock.picking": ["|", "|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
+                      ["picking_type_id.name", "=", GR_OPERATION_TYPE]],
     "stock.move": ["|", ["picking_id.picking_type_code", "=", "incoming"],
                    ["picking_id.picking_type_id.name", "=", TRACKED_OPERATION_TYPE]],
 }

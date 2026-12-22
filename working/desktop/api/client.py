@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from desktop.api import aging_models, incoming_models, models, nem_models
+from desktop.api import aging_models, gr_models, incoming_models, models, nem_models
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
 from desktop.config import DEFAULT_BACKEND_URL, BackendUrlError, is_loopback_host, validate_backend_url
@@ -149,6 +149,12 @@ class ApiClient:
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
             raise RejectedRequest()
         return nem_models.parse_nem_page(self._request("GET", "/purchases/receipts/nem-delayed", params={"page": page, "page_size": page_size}))
+
+    def list_gr_pending(self, *, page: int = 1, page_size: int = 25) -> gr_models.GrPage:
+        """GR entries (PO RETURNS (GR) NEM) still pending that were created 3 days or more ago (read-only, one GET)."""
+        if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
+            raise RejectedRequest()
+        return gr_models.parse_gr_page(self._request("GET", "/purchases/receipts/gr-pending", params={"page": page, "page_size": page_size}))
 
     def list_incoming_qc_aging(self, *, page: int = 1, page_size: int = 25) -> aging_models.AgingPage:
         """Incoming QC NEM quality alerts in their current stage for 3 days or more (read-only, one GET)."""

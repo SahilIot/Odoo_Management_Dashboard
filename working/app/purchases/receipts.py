@@ -1,10 +1,4 @@
-"""Cached goods-receipt rows (stock.picking) as typed records, shared by the PO Receipt NEM - Delayed Orders list.
 
-* The Delay Count is the number Odoo stores (``stock.picking.delayed_count``). It is never calculated, estimated or replaced from dates.
-* Only incoming operations (``picking_type_code = 'incoming'``) are receipts. Anything else that reached the cache (an internal
-  transfer, a delivery) is ignored, as is a row whose Delay Count is missing or not a whole number.
-* Everything comes from the cache; nothing in this module contacts Odoo or writes anything.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -33,6 +27,7 @@ class Receipt:
     destination: tuple[int, str] | None
     responsible: tuple[int, str] | None
     purchase: tuple[int, str] | None
+    source: tuple[int, str] | None = None
 
 
 def _text(value) -> str | None:
@@ -53,7 +48,7 @@ def to_receipt(row) -> Receipt | None:
                    created=rules.parse_odoo_datetime(d.get("create_date")), origin=_text(d.get("origin")),
                    picking_type=rules.relation_pair(d.get("picking_type_id")), supplier=rules.relation_pair(d.get("partner_id")),
                    destination=rules.relation_pair(d.get("location_dest_id")), responsible=rules.relation_pair(d.get("user_id")),
-                   purchase=rules.relation_pair(d.get("purchase_id")))
+                   purchase=rules.relation_pair(d.get("purchase_id")), source=rules.relation_pair(d.get("location_id")))
 
 
 def _iso(value: datetime | None) -> str | None:

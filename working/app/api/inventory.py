@@ -123,6 +123,6 @@ def incoming_stage_aging(request: Request, response: Response, page: int = Query
                        product=_ref(i.product), stage=i.stage, stage_entry=_iso(i.stage_entry), entry_origin=i.entry_origin,
                        seconds_in_stage=i.seconds_in_stage, days_in_stage=i.seconds_in_stage // 86_400, record_url=build_alert_url(base, i.id))
              for i in found.items]
-    return AgingPage(title="Incoming QC NEM - Stage Aging", min_hours=int(stage_aging.MIN_STAGE.total_seconds() // 3600), items=items,
+    return AgingPage(title="Incoming Quality Alert - Stage Aging", min_hours=int(stage_aging.MIN_STAGE.total_seconds() // 3600), items=items,
                      total=found.total, page=page, page_size=page_size, pages=-(-found.total // page_size), as_of=_iso(found.as_of),
                      link=LinkInfo(configured=base is not None, base=base, message=None if base else LINK_NOT_CONFIGURED))
