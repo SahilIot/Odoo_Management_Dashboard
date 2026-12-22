@@ -1,20 +1,5 @@
-"""Read-only-by-construction XML-RPC connector for Odoo 17 (metadata operations only).
-
-What it can do (and nothing else):
-  * common.version()                       -> server version information
-  * common.authenticate(...)               -> user id (only when no uid was supplied)
-  * check_access_rights(op, raise_exception=False) for 4 operations on 5 approved models
-  * fields_get(attributes=[...])           -> field definitions of 5 approved models
-
-There is no public method that takes a model name, method name, domain or field list from a caller
-beyond the approved values. Nothing here retrieves business records.
-
-IMPORTANT: this allowlist is a client-side guard. Odoo's protocol itself does not enforce read-only
-access, so the effective permissions of the Odoo account must be verified separately (that is
-what check_access_rights is used for).
-"""
+# Odoo XML-RPC connector. job is to provide connection to an Odoo server,auth,check model permissions.
 from __future__ import annotations
-
 import http.client
 import socket
 import ssl
@@ -50,36 +35,25 @@ HTTP_WARNING = (
 
 
 class OdooError(Exception):
-    """Base class. Messages are fixed text: they never contain the secret or server-provided text."""
-
+   pass
 
 class OdooConfigurationError(OdooError):
     pass
 
-
 class OdooDisallowedOperation(OdooError):
-    """A call outside the allowlist was refused before any request was built."""
-
+   pass
 
 class OdooConnectionError(OdooError):
     pass
 
-
 class OdooAuthenticationError(OdooError):
     pass
 
-
 class OdooAccessDenied(OdooError):
-    """Login worked, but the account may not use this model or call."""
-
-
-class OdooModelUnavailable(OdooError):
-    """The model does not exist in this database (module not installed, or a different name)."""
-
+    pass
 
 class OdooProtocolError(OdooError):
     pass
-
 
 class _TimeoutMixin:
     _timeout: float
@@ -89,7 +63,6 @@ class _TimeoutMixin:
         conn.timeout = self._timeout
         return conn
 
-
 class _Transport(_TimeoutMixin, xmlrpc.client.Transport):
     def __init__(self, timeout: float):
         super().__init__()
@@ -98,19 +71,9 @@ class _Transport(_TimeoutMixin, xmlrpc.client.Transport):
 
 _TEST_DOUBLE_MARK = "_odoo_connector_test_double"
 
-
 def mark_as_test_double(factory: Callable[[str], Any]) -> Callable[[str], Any]:
-    """Mark a function as a mock proxy factory for automated tests.
-
-    A custom proxy_factory replaces the whole transport, including TLS. The connector therefore
-    accepts one only if it is marked with this decorator AND pytest is loaded in this process.
-    Anything else (including production code passing its own factory) is refused, so TLS
-    verification cannot be bypassed by accident. (A determined in-process caller could still
-    defeat this; it is a guard against mistakes, not a sandbox.)
-    """
     setattr(factory, _TEST_DOUBLE_MARK, True)
     return factory
-
 
 def _check_custom_factory(factory: Callable[[str], Any] | None) -> None:
     if factory is None:
@@ -120,27 +83,19 @@ def _check_custom_factory(factory: Callable[[str], Any] | None) -> None:
     if "pytest" not in sys.modules:
         raise OdooConfigurationError("A mock transport factory may only be used by the automated tests.")
 
-
 def build_tls_context() -> ssl.SSLContext:
-    """The only TLS context this project uses: certificate chain AND host name are verified.
 
-    Verification is never disabled anywhere in this project (a test scans the source for that).
-    """
     context = ssl.create_default_context()  # CERT_REQUIRED, check_hostname=True, system CA store
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     return context
 
-
 class _SafeTransport(_TimeoutMixin, xmlrpc.client.SafeTransport):
-    """HTTPS transport with an explicit, verifying TLS context."""
-
     def __init__(self, timeout: float):
         super().__init__(context=build_tls_context())
         self._timeout = timeout
 
 
 def _validate_url(url: str, environment: str) -> str:
-    """Environment rules: production = https only; test = the approved test address only."""
     if not isinstance(url, str) or not url:
         raise OdooConfigurationError("The Odoo URL is missing.")
     try:
@@ -181,14 +136,14 @@ class XmlRpcConnector:
         self._factory = proxy_factory or self._default_factory
         self._proxies: dict[str, Any] = {}
 
-    # ---- safe representation -------------------------------------------------------------
+    #  safe representation 
     def __repr__(self) -> str:
         return (f"XmlRpcConnector(env={self._environment!r}, url={self._base!r}, db={self._db!r}, login={self._login!r}, "
                 f"uid={self._uid!r}, secret='***')")
 
     __str__ = __repr__
 
-    # ---- properties ----------------------------------------------------------------------
+    #  properties 
     @property
     def endpoints(self) -> tuple[str, str]:
         return (self._base + COMMON_PATH, self._base + OBJECT_PATH)
@@ -199,7 +154,6 @@ class XmlRpcConnector:
 
     @property
     def base_url(self) -> str:
-        """Canonical server address. It never contains credentials (they are rejected on input)."""
         return self._base
 
     @property
@@ -214,7 +168,7 @@ class XmlRpcConnector:
     def uid(self) -> int | None:
         return self._uid
 
-    # ---- plumbing ------------------------------------------------------------------------
+    # plumbing 
     def _default_factory(self, endpoint: str) -> Any:
         if endpoint.startswith("https"):
             transport: xmlrpc.client.Transport = _SafeTransport(self._timeout)
@@ -251,13 +205,9 @@ class XmlRpcConnector:
         except xmlrpc.client.Fault as fault:
             raise self._from_fault(fault, model) from None
         except xmlrpc.client.ProtocolError as err:
-            raise OdooConnectionError(
-                f"The server answered HTTP {err.errcode}. Check the address and port (is this Odoo?)."
-            ) from None
+            raise OdooConnectionError(f"The server answered HTTP {err.errcode}. Check the address and port (is this Odoo?).") from None
         except (ExpatError, xmlrpc.client.ResponseError):
-            raise OdooProtocolError(
-                "The reply was not valid XML-RPC. Check that the address points to Odoo."
-            ) from None
+            raise OdooProtocolError( "The reply was not valid XML-RPC. Check that the address points to Odoo.") from None
         except TimeoutError:
             raise OdooConnectionError(f"The request timed out after {self._timeout:g} seconds.") from None
         except ConnectionRefusedError:
@@ -272,51 +222,37 @@ class XmlRpcConnector:
             raise OdooConnectionError(f"A network error occurred ({type(err).__name__}).") from None
 
     def _execute(self, model: str, method: str, args: list, kwargs: dict) -> Any:
-        """The only place that builds an execute_kw request. Every guard runs before any I/O."""
         if method not in ALLOWED_METHODS:
             raise OdooDisallowedOperation(f"Method {method!r} is not on the allowlist.")
         if model not in APPROVED_MODELS:
             raise OdooDisallowedOperation(f"Model {model!r} is not an approved model.")
         if self._uid is None:
             raise OdooAuthenticationError("No user id is available; authenticate first.")
-        return self._rpc(
-            lambda: self._proxy(OBJECT_PATH).execute_kw(
-                self._db, self._uid, self._secret, model, method, args, kwargs
-            ),
-            model=model,
-        )
+        return self._rpc(lambda: self._proxy(OBJECT_PATH).execute_kw(self._db, self._uid, self._secret, model, method, args, kwargs),model=model,)
 
-    # ---- approved operations -------------------------------------------------------------
+    # approved operations 
     def server_version(self) -> dict[str, Any]:
-        """M1: common.version(). No authentication, no data."""
+        
         result = self._rpc(lambda: self._proxy(COMMON_PATH).version())
         if not isinstance(result, dict):
             raise OdooProtocolError("The version reply had an unexpected shape.")
         return {k: result[k] for k in VERSION_KEYS if k in result}
 
     def authenticate(self) -> int:
-        """M3: common.authenticate. Odoo may record a login entry for this call."""
+        
         result = self._rpc(lambda: self._proxy(COMMON_PATH).authenticate(self._db, self._login, self._secret, {}))
         if result is False or result is None:
-            raise OdooAuthenticationError(
-                "Odoo rejected the login, API key or database name (authentication returned false)."
-            )
+            raise OdooAuthenticationError( "Odoo rejected the login, API key or database name (authentication returned false).")
         if isinstance(result, bool) or not isinstance(result, int) or result <= 0:
             raise OdooProtocolError("The authentication reply had an unexpected shape.")
         self._uid = result
         return result
 
     def ensure_uid(self) -> int:
-        """Use the supplied uid without any request; otherwise authenticate.
 
-        When a uid was supplied, the uid together with the API key decides which Odoo account the
-        object calls run as. The login is not sent and is not checked against the uid, and no
-        request is made to verify that they belong together.
-        """
         return self._uid if self._uid is not None else self.authenticate()
 
     def check_access(self, model: str, operation: str) -> bool:
-        """M4: check_access_rights(operation, raise_exception=False). Returns a boolean only."""
         if operation not in ACCESS_OPERATIONS:
             raise OdooDisallowedOperation(f"Operation {operation!r} is not an approved access check.")
         result = self._execute(model, "check_access_rights", [operation], {"raise_exception": False})
@@ -325,7 +261,6 @@ class XmlRpcConnector:
         return result
 
     def fields_metadata(self, model: str) -> dict[str, dict[str, Any]]:
-        """M5: fields_get with a fixed attribute list. Returns field definitions, never record values."""
         result = self._execute(model, "fields_get", [], {"attributes": list(FIELD_ATTRIBUTES)})
         if not isinstance(result, dict) or not all(isinstance(v, dict) for v in result.values()):
             raise OdooProtocolError("The field definitions reply had an unexpected shape.")

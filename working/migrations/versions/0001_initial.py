@@ -1,8 +1,4 @@
-"""Initial dashboard schema: sync bookkeeping and cached Odoo records.
 
-Revision ID: 0001
-Revises:
-"""
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql

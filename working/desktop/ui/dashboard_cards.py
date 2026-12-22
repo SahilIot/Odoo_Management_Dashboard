@@ -122,7 +122,7 @@ class DashboardCard(QPushButton, Themed):
         if count is not None:
             self.chip.set_state(*(("normal", CLEAR_TEXT) if count == 0 else self._urgent))
 
-    # ---- hover, press and focus ----------------------------------------------------------------------------------------------------
+    #  hover, press and focus 
     def enterEvent(self, event) -> None:  # noqa: N802
         self._lift.to(1.0)
         super().enterEvent(event)
@@ -266,7 +266,7 @@ class CardsDashboardPage(QWidget, Themed):
         self._show_sync()
         self._restyle()
 
-    # ---- home ----------------------------------------------------------------------------------------------------------------------
+    #  home 
     @staticmethod
     def _plain(text: str, name: str, wrap: bool = False) -> QLabel:
         label = QLabel(text)
@@ -361,7 +361,7 @@ class CardsDashboardPage(QWidget, Themed):
         self._columns: int | None = None
         self._layout_cards(4)
 
-    # ---- details ---------------------------------------------------------------------------------------------------------------------
+    #  details 
     def _build_details(self, tokens: Tokens, api: ApiClient | None, runner: TaskRunner | None) -> None:
         self.detail_host = QWidget()
         self.detail_host.setObjectName("detail_host")
@@ -401,7 +401,7 @@ class CardsDashboardPage(QWidget, Themed):
         for card in self.cards:
             card.clicked.connect(lambda _=False, key=card.key: self.open_detail(key))
 
-    # ---- layout --------------------------------------------------------------------------------------------------------------------
+    #  layout 
     def _layout_cards(self, columns: int) -> None:
         if columns == self._columns:
             return
@@ -418,7 +418,7 @@ class CardsDashboardPage(QWidget, Themed):
         w = self.width()
         self._layout_cards(4 if w >= FOUR_COLUMNS_FROM else 2 if w >= TWO_COLUMNS_FROM else 1)
 
-    # ---- navigation ----------------------------------------------------------------------------------------------------------------
+    #  navigation 
     @property
     def current_view(self) -> str:
         if self.stack.currentIndex() == 0:
@@ -452,7 +452,7 @@ class CardsDashboardPage(QWidget, Themed):
         checked = validate_record_link(record.link, record.id, base, model)
         return bool(self._opener(checked)) if checked is not None else False
 
-    # ---- live counts ---------------------------------------------------------------------------------------------------------------
+    #  live counts 
     @property
     def connected(self) -> bool:
         return self._api is not None and self._runner is not None
@@ -544,7 +544,7 @@ class CardsDashboardPage(QWidget, Themed):
         if self._waiting <= 0:
             self.refresh_button.finish(ok=self._failures == 0)
 
-    # ---- date and synchronisation ----------------------------------------------------------------------------------------------------
+    #  date and synchronisation 
     def _show_date(self) -> None:
         self.date_label.setText(long_date(date.today()))
 

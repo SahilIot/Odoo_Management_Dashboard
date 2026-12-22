@@ -1,8 +1,6 @@
-"""Column types that behave the same on PostgreSQL and in the SQLite-based unit tests."""
+# shared db column types and UTC datetime handling.
 from __future__ import annotations
-
 from datetime import datetime, timezone
-
 from sqlalchemy import JSON, BigInteger, DateTime, Integer
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import TypeDecorator
@@ -12,13 +10,7 @@ BigIntPK = BigInteger().with_variant(Integer(), "sqlite")
 # JSONB on PostgreSQL; generic JSON elsewhere.
 JsonDocument = JSON().with_variant(JSONB(), "postgresql")
 
-
 class UtcDateTime(TypeDecorator):
-    """A timestamp that is always timezone-aware UTC on the way in and on the way out.
-
-    PostgreSQL stores ``timestamptz``. SQLite drops the zone, so it is restored on reading. A naive
-    datetime is refused on writing instead of being guessed at.
-    """
 
     impl = DateTime(timezone=True)
     cache_ok = True

@@ -1,10 +1,4 @@
-"""Odoo Management Dashboard: LOCAL-ONLY DEVELOPMENT PROTOTYPE.
 
-No authentication, no Odoo connection and no endpoints yet (Phase 1: structure only).
-Start it only on the loopback interface:
-
-    uvicorn app.main:app --host 127.0.0.1 --port 8000
-"""
 from __future__ import annotations
 
 from fastapi import FastAPI

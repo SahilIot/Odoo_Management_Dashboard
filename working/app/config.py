@@ -1,22 +1,4 @@
-"""Configuration for the local-only prototype.
 
-The bind address is fixed to the loopback interface. Settings come only from environment variables;
-nothing here reads a .env file, contacts Odoo or prints a secret.
-
-Odoo environments
------------------
-ODOO_ENV must be set explicitly to ``test`` or ``production``. Each environment has its own
-variables and only the selected environment's variables are used:
-
-    test        ODOO_TEST_URL (optional, must equal the fixed test address), ODOO_TEST_DB,
-                ODOO_TEST_USERNAME, ODOO_TEST_PASSWORD
-    production  ODOO_PROD_URL (required, https only), ODOO_PROD_DB, ODOO_PROD_USERNAME,
-                ODOO_PROD_PASSWORD
-
-Plain HTTP is accepted only for ``test``. Credentials of the other environment must not be present
-in the process environment, so they cannot be used by mistake. The old generic variables
-(ODOO_URL, ODOO_DB, ODOO_USERNAME, ODOO_PASSWORD) are refused as ambiguous.
-"""
 from __future__ import annotations
 
 import ipaddress
@@ -57,12 +39,6 @@ def _clean(value: str | None) -> str | None:
 
 
 def _normalized_ip(host: str):
-    """Return the host as an IP address object if it is ANY notation of an IPv4/IPv6 address, else None.
-
-    Besides the usual dotted form this understands the legacy forms that operating-system resolvers
-    accept (decimal 3232235780, hex 0xC0A80104, octal/zero-padded 192.168.001.004, short 192.168.260)
-    and IPv4-mapped IPv6 (::ffff:192.168.1.4). Pure parsing: nothing is resolved, no network is used.
-    """
     bare = host.strip("[]")
     try:
         ip = ipaddress.ip_address(bare)
@@ -85,10 +61,7 @@ def _same_host_as_test_server(host: str) -> bool:
 
 
 def validate_url_for_environment(environment: str, url: str | None) -> str:
-    """Return the canonical base URL for this environment, or raise ConfigError (fixed messages only).
 
-    Canonical form: lower-case scheme and host, no trailing dot or slash, no default decoration.
-    """
     if environment not in ENVIRONMENTS:
         raise ConfigError("ODOO_ENV must be exactly 'test' or 'production'.")
     if not url or not isinstance(url, str):

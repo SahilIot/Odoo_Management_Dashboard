@@ -1,8 +1,4 @@
-"""PO Receipt NEM - Delayed Orders: every PO Receipts NEM receipt whose Odoo Delay Count is 5 or more, highest first.
 
-The Delay Count is the stored Odoo number, never calculated here. The last column opens the receipt record in the source system through a
-link the service built from the record's own id; it is re-checked before it is used. Read-only.
-"""
 from __future__ import annotations
 
 from desktop.ui.formatting import IST, parse_utc

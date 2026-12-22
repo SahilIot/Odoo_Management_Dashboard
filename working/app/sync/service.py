@@ -73,7 +73,7 @@ class SyncService:
         self._page_size, self._max_pages, self._max_records = page_size, max_pages, max_records
         self._stale_after, self._overlap = stale_after, overlap
 
-    # -- run bookkeeping -------------------------------------------------------------------------
+    # run bookkeeping 
     def _start_run(self, model: str, mode: str) -> int:
         now = self._clock()
         with self._sf() as s:
@@ -105,7 +105,7 @@ class SyncService:
             s.merge(state)
             s.commit()
 
-    # -- main entry point ------------------------------------------------------------------------
+    #  main entry point 
     def sync_model(self, model: str, *, force_full: bool = False) -> SyncResult:
         if model not in ALLOWED_MODELS:
             raise SyncRefused("This model is not on the read-only allowlist.")

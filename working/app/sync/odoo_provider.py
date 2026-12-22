@@ -1,6 +1,5 @@
-
+# Read-only odoo data provider and validation layer.
 from __future__ import annotations
-
 import re
 from datetime import datetime
 from typing import Any, Protocol
@@ -50,7 +49,6 @@ SAFE_ERROR_MESSAGES: dict[str, str] = {
 
 
 def valid_odoo_datetime(value: object) -> bool:
-    """True only for a real calendar timestamp in Odoo's ``YYYY-MM-DD HH:MM:SS`` form (ASCII digits only)."""
     if not isinstance(value, str) or not _ODOO_DATETIME.fullmatch(value):
         return False
     try:
@@ -137,11 +135,6 @@ class OdooReadOnlyProvider:
 
 
 def enforce_approved_list(model: str, fields: tuple[str, ...]) -> None:
-    """Only approved fields (plus the technical id/write_date) may be requested; fails closed.
-
-    A model that is not allowed, or that has no approved list, is refused outright: an empty list means
-    "nothing approved", never "anything goes".
-    """
     if not isinstance(model, str) or model not in ALLOWED_MODELS:
         raise ProviderError("model_not_allowed", SAFE_ERROR_MESSAGES["model_not_allowed"])
     approved = APPROVED_FIELDS.get(model, ())
@@ -159,7 +152,6 @@ def _bad_request() -> ProviderError:
 
 
 def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
-    """Check the exact shape of a read request before it can reach the transport (model and method already checked)."""
     if not isinstance(args, list) or not isinstance(kwargs, dict):
         raise _bad_request()
     if method == "fields_get":
@@ -184,9 +176,7 @@ def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
     if not _valid_domain(domain[len(fixed):], order):
         raise _bad_request()
 
-
 def _valid_domain(domain: Any, order: str) -> bool:
-    """Only the three domains the provider builds: none, an id keyset, or the write_date + id keyset."""
     if not isinstance(domain, list):
         return False
     if domain == []:
@@ -202,9 +192,7 @@ def _valid_domain(domain: Any, order: str) -> bool:
             and isinstance(equal, list) and equal == ["write_date", "=", after[2]]
             and isinstance(tie, list) and len(tie) == 3 and tie[:2] == ["id", ">"] and _plain_int(tie[2], 0))
 
-
 def _shape(value: object) -> str:
-    """The SHAPE of a value (types and lengths only, never the content) for an error message."""
     def one(v: object) -> str:
         if isinstance(v, str):
             return f"text of {len(v)} characters"
@@ -217,9 +205,7 @@ def _shape(value: object) -> str:
         return f"a {type(value).__name__} of {len(value)}: " + ", ".join(one(v) for v in value[:4])
     return "a " + one(value)
 
-
 def restrict_relations(model: str, row: dict) -> dict:
-    """Keep each id-and-name-only relational field to ``[id, display name]`` (or empty); refuse anything else."""
     policy = ID_AND_NAME_ONLY.get(model) or {}
     json_fields = [f for m, f in JSON_FIELDS if m == model]
     if not policy and not json_fields:
@@ -242,9 +228,7 @@ def restrict_relations(model: str, row: dict) -> dict:
                                     f"{_shape(out[name])}.") from None
     return out
 
-
 def validate_approved_fields(model: str, fields: tuple[str, ...], catalog: dict[str, FieldInfo]) -> None:
-    """Refuse fields that do not exist or are binary/html or point at conversation/attachment/employee data."""
     for name in fields:
         info = catalog.get(name)
         if info is None:

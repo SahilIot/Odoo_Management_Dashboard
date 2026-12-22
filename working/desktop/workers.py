@@ -1,8 +1,4 @@
-"""Run blocking calls (HTTP) on a thread pool and deliver results on the GUI thread.
 
-Results are emitted through a signal of ``TaskRunner`` itself, which lives in the GUI thread and has a
-real Qt slot as receiver, so Qt queues the delivery onto the GUI thread. The GUI never waits for the network.
-"""
 from __future__ import annotations
 
 import itertools

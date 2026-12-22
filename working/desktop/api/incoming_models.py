@@ -1,9 +1,4 @@
-"""Typed, validated view of ``GET /purchases/incoming-qc-nem/ready`` (Incoming QC NEM - Ready for 48 hours or more).
 
-Anything missing or of the wrong type is an ``UnexpectedResponse``. The Ready time is the one the DASHBOARD observed; the desktop never
-calculates it and never treats it as a verified source-system transition time. A record link is accepted only if it is exactly the
-stock.picking form link of that row's own record id on the configured base address.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass

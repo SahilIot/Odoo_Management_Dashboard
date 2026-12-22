@@ -1,36 +1,4 @@
-"""Discover the technical fields and relationships of the Odoo receipt models, in particular the field that the Odoo
-screen labels "Delay Count". METADATA ONLY.
 
-    python3 -B scripts/discover_receipt_metadata.py --environment test --url https://HOST[:PORT]            (dry run)
-    python3 -B scripts/discover_receipt_metadata.py --environment test --url http://192.168.1.4:8080 \\
-            --allow-insecure-http --execute --json-out ~/receipt_metadata.json
-
-What it does, and nothing else:
-  1. ``common.version()``  keyless, sent BEFORE any credential is asked for.
-  2. ``fields_get`` on exactly five models: stock.picking, stock.move, stock.move.line, purchase.order,
-     purchase.order.line, with the attributes string, type, readonly, required, relation, store, selection.
-No other method exists in this file. No record, chatter message, attachment or user is read.
-
-Safeguards
-  * HTTPS is the rule: certificate chain and host name are verified, TLS 1.2 or newer, never switched off.
-  * TEMPORARY EXCEPTION (owner-approved because the test server has no HTTPS): plain HTTP is accepted ONLY with the explicit
-    flag --allow-insecure-http, ONLY for --environment test, ONLY for exactly http://192.168.1.4:8080, with a prominent
-    warning and a second typed confirmation. An https:// address is never downgraded; production never accepts HTTP. The
-    exception exists in this script only: nothing in app/ or desktop/ uses or imports it.
-  * Credentials in the address, a path, a query, a redirect, a host not approved for the environment: all refused.
-  * The certificate chain AND host name are verified (TLS 1.2 or newer). Verification is never switched off.
-  * The API key is read with hidden input only (never from arguments, environment variables or files), asked LAST,
-    and is never printed, logged or saved. Neither is the user id or the database name.
-  * Nothing is sent without an interactive terminal and an explicit typed confirmation (production needs a second one).
-  * The report is optional, holds no credential, never overwrites a file, has owner-only permissions and is written
-    atomically.
-  * It does not touch the application's connector, model allowlist, approved fields, database or settings.
-
-Use a temporary, least-privilege Odoo account and a dedicated API key (never an administrator, never a password) and
-revoke the key afterwards. On plain HTTP the database name, user id and key cross the network WITHOUT ENCRYPTION.
-
-Exit codes: 0 finished, 1 stopped or failed, 2 usage error or refused destination.
-"""
 from __future__ import annotations
 
 import argparse
@@ -101,7 +69,7 @@ class RefusedDestination(DiscoveryError):
     pass
 
 
-# ======================================================================================= destination and transport
+#  destination and transport
 def check_destination(environment: str, url: str, allow_insecure_http: bool = False) -> str:
     """Return the canonical base address, or raise RefusedDestination. Runs before anything is typed or sent."""
     if environment not in ENVIRONMENTS:
@@ -136,14 +104,12 @@ def check_destination(environment: str, url: str, allow_insecure_http: bool = Fa
 
 
 def build_tls_context() -> ssl.SSLContext:
-    """Certificate chain AND host name are verified. Nothing in this file turns verification off."""
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     return context
 
 
 class _VerifyingTransport(xmlrpc.client.SafeTransport):
-    """HTTPS only, verifying context, no gzip, one attempt, no redirect (a non-200 answer is an error), capped size."""
 
     def __init__(self, timeout: float = TIMEOUT_SECONDS, max_bytes: int = MAX_RESPONSE_BYTES):
         super().__init__(context=build_tls_context())
@@ -166,7 +132,6 @@ class _VerifyingTransport(xmlrpc.client.SafeTransport):
 
 
 class _PlainTransport(xmlrpc.client.Transport):
-    """The temporary plain-HTTP transport. Same limits as the HTTPS one: one attempt, no gzip, no redirect, capped size."""
 
     def __init__(self, timeout: float = TIMEOUT_SECONDS, max_bytes: int = MAX_RESPONSE_BYTES):
         super().__init__()
@@ -190,7 +155,6 @@ def default_proxy_factory(endpoint: str) -> Any:
 
 
 class MetadataReader:
-    """Holds the key privately. Its only server calls are common.version() and fields_get on stock.picking."""
     __slots__ = ("_base", "_db", "_uid", "_key", "_factory", "_proxies")
 
     def __init__(self, base: str, proxy_factory: Callable[[str], Any] | None = None):
@@ -291,13 +255,13 @@ class MetadataReader:
         return out
 
 
-# ======================================================================================= analysis
+#  analysis
 def _norm(text: Any) -> str:
     return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
 
 
 def analyse(fields: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """stock.picking: find fields whose LABEL is "Delay Count" (exact) or resembles it. Never guesses when nothing matches."""
+    
     exact, similar = [], []
     for name in sorted(fields):
         n_label, n_name = _norm(fields[name].get("string")), _norm(name)
@@ -327,7 +291,6 @@ def analyse_model(model: str, fields: dict[str, dict[str, Any]]) -> dict[str, An
 
 
 def analyse_relationships(per_model: dict[str, dict[str, dict[str, Any]]]) -> dict[str, Any]:
-    """Prove each expected link from the metadata only: the field must exist AND point at the expected model."""
     links = []
     for model, field, target in EXPECTED_LINKS:
         spec = per_model.get(model, {}).get(field)
@@ -379,7 +342,7 @@ def build_report(environment: str, transport: str, version: dict[str, Any], per_
     }
 
 
-# ======================================================================================= report file
+#  report file
 def check_report_path(path: str) -> str:
     if not isinstance(path, str) or not path.strip() or "\x00" in path:
         raise DiscoveryError("The report path is not valid.")
@@ -392,8 +355,7 @@ def check_report_path(path: str) -> str:
 
 
 def write_report_atomically(path: str, report: dict[str, Any]) -> None:
-    """Temp file in the same folder (owner-only), then a hard link to the final name: the link fails if the name exists,
-    so an existing file is never replaced, and a reader never sees a half-written report."""
+ 
     folder = os.path.dirname(path)
     fd, tmp = tempfile.mkstemp(prefix=".receipt_meta_", suffix=".tmp", dir=folder)
     try:
@@ -419,7 +381,7 @@ def write_report_atomically(path: str, report: dict[str, Any]) -> None:
             pass
 
 
-# ======================================================================================= command line
+#  command line
 def build_parser() -> argparse.ArgumentParser:
     # There is deliberately no argument that could carry a key, password, user id or database name.
     p = argparse.ArgumentParser(prog="discover_receipt_metadata.py", description="Read-only metadata discovery of stock.picking.")

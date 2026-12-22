@@ -1,8 +1,4 @@
-"""One place that decides whether the interface moves, and the only helpers that start an animation.
 
-Motion is off when the desktop asks for reduced motion (Qt 6.10 or newer reports it) or when the application is started with
-``--reduce-motion``. With motion off every helper jumps straight to the final state, so nothing depends on an animation finishing.
-"""
 from __future__ import annotations
 
 from typing import Callable
@@ -30,7 +26,6 @@ def enabled() -> bool:
 
 
 class Tween(QObject):
-    """A number that moves smoothly to its next target and reports every step. Starting again continues from where it is now."""
 
     def __init__(self, on_value: Callable[[float], None], duration: int, value: float = 0.0, parent: QObject | None = None,
                  on_done: Callable[[], None] | None = None):

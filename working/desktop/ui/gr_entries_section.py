@@ -1,7 +1,4 @@
-"""GR Entries - Pending 3+ Days: GR entries still open that were created 3 days or more ago, oldest first.
 
-The age comes from the service. The last column opens the entry in the source system; the link is re-checked before it is used. Read-only.
-"""
 from __future__ import annotations
 
 from desktop.ui.table_section import ANY, DASH, LINK_COLUMN_WIDTH, RECENT_DATES, SERVICE_ORDER, TableSection, ist_datetime

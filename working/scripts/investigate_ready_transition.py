@@ -31,7 +31,6 @@ KEYWORDS = re.compile(r"ready|assign|reserv|transition|waiting|confirm|duration|
 
 
 class Reader(MetadataReader):
-    """Adds exactly the two guarded read calls this investigation needs. Slots are unchanged, so the key stays private."""
     __slots__ = ()
 
     def _execute(self, model: str, method: str, args: list, kwargs: dict) -> Any:

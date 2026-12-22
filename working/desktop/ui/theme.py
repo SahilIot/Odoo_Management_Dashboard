@@ -1,18 +1,4 @@
-"""Design system for the desktop client (Stage 7B.1a): Light and Dark design tokens, palette and stylesheet builders and a
-WCAG contrast validator.
 
-Nothing here touches ``QApplication``: there is no global theme switch and nothing is stored anywhere. Components receive a token
-mapping (``get_tokens("light")`` or ``get_tokens("dark")``) and style themselves from it. Integration is a later stage.
-
-The two themes are designed separately, not by inverting one another: Dark uses deep navy and slate surfaces that become lighter
-as they rise, brighter accent and state hues, and dark warm tints behind warnings. Both define exactly the same keys.
-
-Contrast rules checked by :func:`validate_theme` (WCAG 2.1):
-* normal text 4.5:1, large text (the KPI figure and titles) 3:1;
-* ``border_strong`` (the outline of buttons, inputs and the segmented control) and ``focus`` 3:1 against the surfaces they sit on;
-* ``border`` and ``divider`` are decorative card edges and separators, so they are deliberately subtle and are not held to 3:1;
-* status meaning is never carried by colour alone: components pair every state colour with an icon and a text label.
-"""
 from __future__ import annotations
 
 import re
@@ -29,7 +15,7 @@ ACCENTS = ("coral", "amber", "rose", "emerald")           # one accent per dashb
 FONT_FAMILY = '"Inter", "Roboto", "Manrope", "Segoe UI", "Ubuntu", "Noto Sans", sans-serif'
 NORMAL_TEXT_MIN, LARGE_TEXT_MIN, UI_COMPONENT_MIN = 4.5, 3.0, 3.0
 
-# ---- scales shared by both themes (typography in points, everything else in pixels, on a 4 px grid) ----------------------------
+# scales shared by both themes (typography in points, everything else in pixels, on a 4 px grid) 
 SCALE: dict[str, float | int] = {
     "font_caption": 9.0, "font_body": 10.0, "font_subtitle": 11.5, "font_title": 19.0, "font_kpi": 23.0, "font_count": 27.0,
     "weight_regular": 400, "weight_medium": 500, "weight_semibold": 600, "weight_bold": 700,
@@ -41,7 +27,7 @@ SCALE: dict[str, float | int] = {
     "motion_fast": 130, "motion_normal": 180, "motion_count": 650,      # milliseconds
 }
 
-# ---- colours ---------------------------------------------------------------------------------------------------------------------
+# colours 
 _LIGHT_COLORS: dict[str, str] = {
     "bg": "#f4f6fa", "surface": "#ffffff", "surface_alt": "#f8f9fc",
     "border": "#e2e7ef", "border_strong": "#76849a", "divider": "#eaeef4", "focus": "#2857c5",
@@ -106,7 +92,7 @@ def state_colors(tokens: Mapping[str, object], state: str) -> tuple[str, str, st
     return str(tokens[state]), str(tokens[f"{state}_soft"]), str(tokens[f"{state}_border"])
 
 
-# ---- contrast ----------------------------------------------------------------------------------------------------------------------
+# contrast 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -122,14 +108,12 @@ def relative_luminance(color: str) -> float:
 
 
 def contrast_ratio(foreground: str, background: str) -> float:
-    """WCAG 2.1 contrast ratio, 1.0 (identical) to 21.0 (black on white)."""
     a, b = relative_luminance(foreground), relative_luminance(background)
     light, dark = max(a, b), min(a, b)
     return (light + 0.05) / (dark + 0.05)
 
 
 def _requirements() -> list[tuple[str, str, float, str]]:
-    """(foreground key, background key, minimum ratio, description)."""
     req: list[tuple[str, str, float, str]] = []
     for fg, minimum, what in (("text", NORMAL_TEXT_MIN, "text"), ("text_secondary", NORMAL_TEXT_MIN, "secondary text"),
                               ("text_muted", NORMAL_TEXT_MIN, "muted text")):
@@ -167,7 +151,7 @@ def _requirements() -> list[tuple[str, str, float, str]]:
 
 
 def validate_theme(tokens: Mapping[str, object]) -> list[str]:
-    """Every contrast requirement the theme fails, as readable sentences. An empty list means the theme is accessible."""
+   
     problems: list[str] = []
     for fg, bg, minimum, what in _requirements():
         ratio = contrast_ratio(str(tokens[fg]), str(tokens[bg]))
@@ -180,9 +164,9 @@ def missing_or_extra_keys(a: Mapping[str, object], b: Mapping[str, object]) -> t
     return set(a) - set(b), set(b) - set(a)
 
 
-# ---- palette -----------------------------------------------------------------------------------------------------------------------
+# palette 
 def build_palette(tokens: Mapping[str, object]) -> QPalette:
-    """A QPalette from the tokens, so un-styled widgets (and native dialogs) follow the theme too."""
+    
     p = QPalette()
     for role, key in ((QPalette.Window, "bg"), (QPalette.WindowText, "text"), (QPalette.Base, "surface"),
                       (QPalette.AlternateBase, "surface_alt"), (QPalette.Text, "text"), (QPalette.Button, "button_secondary_bg"),
@@ -196,7 +180,7 @@ def build_palette(tokens: Mapping[str, object]) -> QPalette:
     return p
 
 
-# ---- stylesheet ----------------------------------------------------------------------------------------------------------------------
+#  stylesheet 
 _APP_QSS = Template("""
 QWidget { color: ${text}; font-family: ${font_family}; font-size: ${font_body}pt; }
 QMainWindow, QDialog { background: ${bg}; }
@@ -241,6 +225,5 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 
 
 def build_stylesheet(tokens: Mapping[str, object]) -> str:
-    """The application stylesheet for one theme. Raises ``KeyError`` if a placeholder has no token, so nothing is ever left
-    unresolved. (Not applied anywhere in 7B.1a.)"""
+
     return _APP_QSS.substitute({**tokens, "font_family": FONT_FAMILY}).strip() + "\n"

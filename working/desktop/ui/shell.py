@@ -1,8 +1,4 @@
-"""Application shell parts: sidebar with painted icons and live counts, header bar, an eliding label and the shell stylesheet rules.
 
-The sidebar is still a ``QListWidget`` whose item text is exactly the section title; icons are painted by a delegate from theme tokens,
-so item text, selection and keyboard behaviour are the ones Qt provides. Nothing here talks to the API or stores anything.
-"""
 from __future__ import annotations
 
 from string import Template
@@ -66,7 +62,7 @@ def shell_stylesheet(tokens: Tokens) -> str:
     return _SHELL_QSS.substitute({k: v for k, v in tokens.items()}).strip() + "\n"
 
 
-# ---- eliding label ------------------------------------------------------------------------------------------------------------------
+#  eliding label 
 class ElidedLabel(QLabel):
     """A single-line plain-text label that is *painted* elided when too narrow. ``text()`` always returns the full text."""
 
@@ -98,7 +94,7 @@ class ElidedLabel(QLabel):
         p.end()
 
 
-# ---- sidebar --------------------------------------------------------------------------------------------------------------------------
+#  sidebar 
 class NavDelegate(QStyledItemDelegate):
     """Paints one navigation row: icon, text (expanded mode only), hover, active and keyboard-focus states."""
 
@@ -162,7 +158,6 @@ class NavDelegate(QStyledItemDelegate):
 
     @staticmethod
     def _paint_count(painter: QPainter, row: QRectF, count, selected: bool, t: Tokens) -> float:
-        """The live count at the right end of the row; returns the width it uses. Nothing is painted while the count is unknown."""
         if type(count) is not int:
             return 0.0
         font = figures(painter.font())
@@ -180,7 +175,6 @@ class NavDelegate(QStyledItemDelegate):
 
 
 class Sidebar(QListWidget):
-    """The navigation list. Item text is the section title (unchanged); icons are painted by the delegate."""
 
     chosen = Signal(int)                                  # a row was clicked or activated, also when it already was the current one
 
@@ -231,7 +225,6 @@ class Sidebar(QListWidget):
 
 
 class BrandMark(QWidget, Themed):
-    """The application mark: four tiles on an accent square."""
 
     def __init__(self, tokens: Tokens, size: int = 34, parent: QWidget | None = None):
         super().__init__(parent)
@@ -254,7 +247,6 @@ class BrandMark(QWidget, Themed):
 
 
 class NavPanel(QFrame, Themed):
-    """The dark navigation column: brand, main navigation, the shortcuts to the four operations and a button that narrows it to icons."""
 
     collapse_clicked = Signal()
 
@@ -325,9 +317,8 @@ class NavPanel(QFrame, Themed):
         self.collapse_button.setIcon(themed_icon("panel", self.tokens, "side_muted", 18))
 
 
-# ---- header ----------------------------------------------------------------------------------------------------------------------------
+# header 
 class IdentityLabel(ElidedLabel):
-    """Who is signed in, on two lines: the name, then role and department. ``text()`` stays the full 'name  |  role  |  department'."""
 
     SEPARATOR = "  |  "
 
@@ -368,7 +359,6 @@ class IdentityLabel(ElidedLabel):
 
 
 class Avatar(QWidget, Themed):
-    """A circle with the first letter of the user name."""
 
     def __init__(self, name: str, tokens: Tokens, size: int = 36, parent: QWidget | None = None):
         super().__init__(parent)
@@ -395,7 +385,6 @@ class Avatar(QWidget, Themed):
 
 
 class HeaderBar(QFrame, Themed):
-    """Section title, theme selector, the signed-in user (cut with an ellipsis when narrow) and the Log out button."""
 
     HEIGHT = 64
 

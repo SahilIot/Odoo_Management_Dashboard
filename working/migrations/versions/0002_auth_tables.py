@@ -1,11 +1,4 @@
-"""Authentication tables: departments (seeded), users, revoked_tokens, audit_logs.
 
-Revision ID: 0002
-Revises: 0001
-
-Reviewed, not executed. The five department rows are inserted here so foreign keys can be satisfied;
-no user (and no administrator) is created by any migration.
-"""
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql

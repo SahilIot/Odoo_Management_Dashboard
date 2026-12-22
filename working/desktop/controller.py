@@ -1,4 +1,3 @@
-"""Application controller: owns the API client, shows the login window or the main window."""
 from __future__ import annotations
 
 from PySide6.QtCore import QObject
@@ -85,7 +84,6 @@ class AppController(QObject):
 
     #  shutdown 
     def shutdown(self) -> None:
-        """Best effort: revoke the session (short timeout), forget the token, stop background work."""
         try:
             if self.api.is_authenticated:
                 self.api.logout(timeout=2.0)

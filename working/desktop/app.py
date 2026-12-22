@@ -1,4 +1,4 @@
-"""Entry point: ``python -m desktop [--backend-url http://127.0.0.1:8000]``."""
+
 from __future__ import annotations
 
 import argparse

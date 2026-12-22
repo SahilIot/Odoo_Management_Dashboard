@@ -1,24 +1,4 @@
-"""TEST-ONLY plain-HTTP XML-RPC reader for ``purchase.order``: fields_get and a tightly shaped search_read.
 
-THIS MODULE SENDS THE DATABASE NAME, USER ID AND API KEY WITHOUT ENCRYPTION. The project owner accepted that
-risk for the internal Odoo TEST server only (docs/test_http_transport_decision.md) and, on 2026-12-15, explicitly
-authorised the first Purchase Order retrieval from it (docs/test_purchase_sync_decision.md). Like
-``odoo_test_http`` it lives in scripts/, so nothing under app/ or desktop/ can import it. It reuses that
-module's pinned destination, one-attempt request, size/time limits, no-proxy/no-gzip rules and error mapping,
-and changes none of them. The HTTPS-only transport and every production protection are untouched.
-
-What it can do, and nothing else:
-  * model ``purchase.order`` only (any other model is refused before a request is built);
-  * ``fields_get`` with the allow-listed attributes (used to check the approved fields against the real fields);
-  * ``search_read`` where
-      - the domain is exactly ``[]`` or ``[["id", ">", <positive integer>]]`` (keyset paging by id),
-      - the field list is a non-empty subset of the ten approved Purchase fields,
-      - ``order`` is exactly ``"id asc"`` and ``limit`` is 1 to 501,
-      - no other keyword (context, offset, groupby, ...) is accepted.
-  * every other method (create, write, unlink, authenticate, read, search, call_kw, ...) is refused.
-Credentials are held privately, are not in repr/str, cannot be pickled or copied, and never appear in an error.
-Nothing here reads files, environment variables or arguments, and nothing is logged.
-"""
 from __future__ import annotations
 
 import os
@@ -46,7 +26,6 @@ def _is_id(value: Any) -> bool:
 
 
 def check_search_read(args: Any, kwargs: Any) -> tuple[list, dict]:
-    """Returns the validated (args, kwargs) or raises ProviderError('bad_request'). Pure; sends nothing."""
     bad = ProviderError("bad_request", "The search_read request is not on the approved shape.")
     if not isinstance(args, list) or len(args) != 1 or not isinstance(args[0], list):
         raise bad

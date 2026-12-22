@@ -1,23 +1,15 @@
-"""JWT access tokens (HS256, signed with the existing dashboard JWT secret).
-
-Signature, algorithm, issuer, audience and required claims are validated by PyJWT with the algorithm
-pinned. Expiry and issue time are checked here against an injected clock, so behaviour is deterministic
-and testable. Tokens are never logged.
-"""
+#JWT( JSON Web Token) Security module.
 from __future__ import annotations
-
 import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-
 import jwt
 
 ALGORITHM = "HS256"
 ISSUER = "odoo-dashboard"
 AUDIENCE = "odoo-dashboard-client"
-# A session is meant to last until the user presses Logout, so the lifetime is only a far-off backstop. Logout revokes the token at once,
-# and a deactivated account or changed role is still refused on the very next request.
+
 DEFAULT_TTL_SECONDS = 30 * 24 * 3600          # 30 days
 MAX_TTL_SECONDS = DEFAULT_TTL_SECONDS
 LEEWAY_SECONDS = 5
@@ -26,10 +18,8 @@ _SUBJECT_RE = re.compile(r"[0-9]{1,19}", re.ASCII)       # ASCII decimal digits 
 MAX_USER_ID = 2**63 - 1                                 # PostgreSQL BIGINT
 _REQUIRED = ["exp", "iat", "sub", "jti", "iss", "aud", "tv"]
 
-
 class TokenError(Exception):
     """Any problem with a token. Deliberately carries no detail."""
-
 
 @dataclass(frozen=True)
 class TokenClaims:
@@ -38,7 +28,6 @@ class TokenClaims:
     token_version: int
     issued_at: datetime
     expires_at: datetime
-
 
 def issue_token(secret: str, *, user_id: int, token_version: int, now: datetime,
                 ttl_seconds: int = DEFAULT_TTL_SECONDS) -> tuple[str, TokenClaims]:
@@ -55,7 +44,6 @@ def issue_token(secret: str, *, user_id: int, token_version: int, now: datetime,
                "iat": int(issued.timestamp()), "exp": int(expires.timestamp())}
     token = jwt.encode(payload, secret, algorithm=ALGORITHM)
     return token, TokenClaims(user_id, jti, token_version, issued, expires)
-
 
 def decode_token(secret: str, token: object, *, now: datetime) -> TokenClaims:
     if not isinstance(token, str) or not token or len(token) > MAX_TOKEN_LENGTH:

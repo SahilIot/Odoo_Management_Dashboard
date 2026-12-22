@@ -1,11 +1,8 @@
-"""Administrator-only routes: /admin/users (list, create, update) and /admin/departments."""
+# FAST API Admin API Router for managing users and viewing departments.
 from __future__ import annotations
-
 from datetime import datetime
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
-
 from app.api.deps import deny, get_now, get_session, require_admin
 from app.api.schemas import CreateUserRequest, DepartmentOut, UpdateUserRequest, UserOut, user_out
 from app.auth import service
@@ -14,7 +11,7 @@ from app.auth.service import Conflict, NotFound, PermissionDenied, Principal, Va
 router = APIRouter(prefix="/admin", tags=["admin"])
 _NO_STORE = {"Cache-Control": "no-store"}
 
-
+# Error -handling function.
 def _http(exc: Exception) -> HTTPException:
     if isinstance(exc, ValidationFailed):
         return HTTPException(status_code=422, detail=str(exc))

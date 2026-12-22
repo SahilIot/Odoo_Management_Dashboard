@@ -1,12 +1,9 @@
-
+# Incoming Quality Alert - Stage Aging feature
 from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-
 from app.auth.roles import Department
 from app.auth.scope import DepartmentScope, scoped_incoming_alert_records, scoped_receipt_records
 from app.models.sync import SOURCE_TEST, OdooRecord
@@ -41,13 +38,11 @@ class AgingPage:
 
 
 def closing_stage_ids(session: Session, scope: DepartmentScope) -> set[int]:
-    """Stages Odoo marks as closing (Solved). An unreadable stage cache means NO stage is known to close, so nothing is hidden by guesswork."""
     stmt = scoped_incoming_alert_records(scope).where(OdooRecord.model == STAGE)
     return {r.odoo_id for r in session.scalars(stmt) if isinstance(r.data, dict) and r.data.get("done") is True}
 
 
 def _cached_data(session: Session, scoped, model: str, ids: list[int]) -> dict[int, dict]:
-    """``{Odoo id: stored data}`` for just these rows of one cached model."""
     if not ids:
         return {}
     stmt = scoped.where(OdooRecord.model == model, OdooRecord.odoo_id.in_(ids))
@@ -55,7 +50,6 @@ def _cached_data(session: Session, scoped, model: str, ids: list[int]) -> dict[i
 
 
 def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int) -> AgingPage:
-    """One page of the qualifying alerts, longest in stage first. Fails closed (empty) without Purchase scope."""
     if not scope.allows(Department.PURCHASE):
         return AgingPage((), 0, None)
     now = rules.as_utc(now)

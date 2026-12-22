@@ -1,13 +1,10 @@
-
+# Quality alert stage tracking engine
 from __future__ import annotations
-
 import math
 from datetime import datetime, timedelta, timezone
-
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
-
 from app.models.sync import SOURCE_TEST, OdooRecord
 from app.models.tracking import ORIGIN_OBSERVED_CHANGE, ORIGIN_SOURCE_STATUS_TIME, AlertStageTracking
 
@@ -21,15 +18,12 @@ def _insert(session: Session):
     dialect = session.get_bind().dialect.name
     return postgresql.insert if dialect == "postgresql" else sqlite.insert if dialect == "sqlite" else None
 
-
 def _utc(moment: datetime) -> datetime:
     if moment.tzinfo is None:
         raise ValueError("The observation time must be timezone-aware (UTC).")
     return moment.astimezone(timezone.utc)
 
-
 def read_alert(data: object) -> tuple[int, str, dict, float] | None:
-    """(stage id, stage name, status-time object, seconds in the current stage) or None when anything is missing or malformed."""
     if not isinstance(data, dict):
         return None
     stage, status = data.get("stage_id"), data.get("duration_tracking")
@@ -44,7 +38,6 @@ def read_alert(data: object) -> tuple[int, str, dict, float] | None:
 
 
 def observe(session: Session, observed_at: datetime) -> dict:
-    """Apply one successful observation. The caller commits (or rolls back) so a failure here changes nothing."""
     now = _utc(observed_at)
     counts = {"tracked": 0, "started": 0, "moved": 0, "returned": 0}
     seen: dict[int, tuple[int, str, dict, float]] = {}

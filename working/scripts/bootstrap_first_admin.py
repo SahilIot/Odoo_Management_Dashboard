@@ -1,28 +1,4 @@
-"""Create the FIRST administrator account, once, by hand. It is never run automatically.
 
-    python -B scripts/bootstrap_first_admin.py
-
-Run it in the same terminal session and with the same DASHBOARD_* environment you use for the launcher
-(see scripts/run_dev_server.py). The migration must already have been applied by you.
-
-Safety properties:
-  * The username, optional email and password are typed at prompts; the password is read with getpass
-    (no echo) twice and is never accepted as an argument, an environment variable or a file.
-  * Nothing is printed except fixed messages and the new username. The password and its hash are never shown.
-  * It refuses to run if an ACTIVE administrator already exists, so it cannot be used to add a second account
-    or to reset a password. Later accounts are created through the authenticated admin API.
-    Recovery: the API never lets the last active administrator be demoted or deactivated, so zero active
-    administrators can only come from direct database edits. In that case (only inactive administrators
-    exist) this script may create a new administrator; the old accounts are not changed.
-  * A PostgreSQL transaction-level advisory lock (app/auth/locks.py, the same one every administrator
-    role/status change uses) is held from before the check until the insert is committed, so simultaneous
-    runs cannot create more than one first administrator. If a second run waits longer than the database
-    statement timeout it ends with a database error and creates nothing; run it again afterwards.
-  * All configuration checks of the launcher apply (development only, local database, no password in the
-    database address, no dangerous PG* variables). It connects to the local development PostgreSQL only
-    when you run it, and only to read two table names and insert one user and one audit row.
-  * There is no default account and no hardcoded password anywhere in the project.
-"""
 from __future__ import annotations
 
 import getpass

@@ -1,15 +1,8 @@
-"""Tables that hold the synchronised (cached) Odoo business data and the sync bookkeeping.
-
-All tables are dialect-neutral. Only fields the owner approved are stored in ``odoo_records.data``.
-``source_environment`` is a CHECK-constrained label that can only be ``TEST`` for now.
-"""
+# Odoo Sync Db models.
 from __future__ import annotations
-
 from datetime import datetime
-
 from sqlalchemy import (CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text)
 from sqlalchemy.orm import Mapped, mapped_column
-
 from app.db.base import Base
 from app.db.types import BigIntPK, JsonDocument, UtcDateTime
 
@@ -17,7 +10,6 @@ SOURCE_TEST = "TEST"
 SOURCE_ENVIRONMENTS = (SOURCE_TEST,)
 MODE_FULL, MODE_INCREMENTAL = "full", "incremental"
 STATUS_RUNNING, STATUS_SUCCESS, STATUS_PARTIAL, STATUS_FAILED = "running", "success", "partial", "failed"
-
 
 class SyncRun(Base):
     __tablename__ = "sync_runs"
@@ -44,7 +36,6 @@ class SyncRun(Base):
         Index("ix_sync_runs_model_started", "source_environment", "model", "started_at"),
     )
 
-
 class SyncState(Base):
     __tablename__ = "sync_state"
     source_environment: Mapped[str] = mapped_column(String(16), primary_key=True)
@@ -57,9 +48,7 @@ class SyncState(Base):
     watermark_id: Mapped[int | None] = mapped_column(BigIntPK)
     __table_args__ = (CheckConstraint("source_environment IN ('TEST')", name="source_is_test"),)
 
-
 class OdooFieldCatalog(Base):
-    """Field metadata discovered through the read-only ``fields_get`` call (names, types only)."""
     __tablename__ = "odoo_field_catalog"
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
     source_environment: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -75,9 +64,7 @@ class OdooFieldCatalog(Base):
         CheckConstraint("source_environment IN ('TEST')", name="source_is_test"),
     )
 
-
 class OdooRecord(Base):
-    """One cached Odoo record. ``odoo_id`` is the external identifier; ``data`` holds approved fields only."""
     __tablename__ = "odoo_records"
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
     source_environment: Mapped[str] = mapped_column(String(16), nullable=False)

@@ -1,5 +1,4 @@
-"""Errors raised by the API client. Messages are fixed, user-safe text: they never contain a response body,
-a request body, a password, a token or the server's own error detail."""
+
 from __future__ import annotations
 
 

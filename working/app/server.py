@@ -1,19 +1,4 @@
-"""Dashboard backend entry point (separate from the frozen ``app.main`` stub).
 
-``create_app`` assembles the application from already-validated settings. It reads no environment and
-opens no database connection when the app is created. Routes:
-
-* ``/auth/*`` and ``/admin/*``  authentication and administration (see app/api); they need the database.
-* ``/purchases/*``          read-only Purchase dashboard (GET only; department-scoped, reads the local cache only).
-* ``GET /health``        liveness: the process is up. Never touches the database.
-* ``GET /health/ready``  readiness: runs ``SELECT 1`` on the configured PostgreSQL database. Any
-                         problem (not configured, unreachable, wrong password, timeout) returns the same
-                         generic 503, with no detail from the database or the address.
-
-The database engine is created lazily, only when readiness is requested and a database address is
-configured, through the existing ``app.db.session.make_engine``. It is disposed when the app shuts down.
-``serve`` refuses any bind address except 127.0.0.1.
-"""
 from __future__ import annotations
 
 import threading
@@ -75,13 +60,7 @@ _GENERIC_500 = b'{"detail":"Internal server error"}'
 
 
 class RequestLogMiddleware:
-    """Pure ASGI middleware: one safe line per request (method, route template, status, duration).
 
-    Also the catch-all for unexpected exceptions: the client gets a generic 500 and only the exception CLASS
-    NAME is recorded. ``HTTPException`` and the registered handlers (validation, database) are dealt with
-    further in, so 401, 403, 404 and 422 responses are never altered. Nothing here can make a request fail:
-    every log call is guarded and never raises.
-    """
 
     def __init__(self, app):
         self.app = app

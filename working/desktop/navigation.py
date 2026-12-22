@@ -1,9 +1,4 @@
-"""Which sections each role sees. This only decides what the sidebar shows (convenience): the backend enforces
-every permission, so a tampered client still cannot read anything it is not allowed to.
 
-The sidebar holds "Dashboard" (the home page with the four cards) and, for everyone who sees the cards, one shortcut per card to its
-full-page detail view. There is nothing else to navigate to.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -32,8 +27,7 @@ def sections_for(user: models.CurrentUser) -> list[Section]:
 
 
 def sees_cards(user: models.CurrentUser) -> bool:
-    """The cards read Purchase-scoped receipts: Administrator, Management and Purchase department users. Everyone else (and any unknown
-    role: fail closed) gets the plain dashboard without cards. The backend gives the same answer, so this is only a convenience."""
+
     if user.role in (models.ROLE_ADMINISTRATOR, models.ROLE_MANAGEMENT):
         return True
     return user.role == models.ROLE_DEPARTMENT_USER and user.department == "PURCHASE"

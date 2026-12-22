@@ -1,19 +1,12 @@
-"""The short-lived, in-process cache shared by the receipt lists (NEM delays and GR entries).
-
-An entry is kept per department scope and is dropped as soon as the cached Odoo rows change (``receipt_fingerprint``) or after ``TTL``.
-Without Purchase access nothing is loaded or returned.
-"""
+# Thread- safe, in-memory cache for receipt data.
 from __future__ import annotations
-
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable
-
 from fastapi import Request
 from sqlalchemy.orm import Session
-
 from app.auth.roles import Department
 from app.auth.scope import DepartmentScope
 from app.purchases import rules
@@ -22,13 +15,11 @@ from app.sync import receipt_cache
 TTL = timedelta(seconds=60)
 MAX_ENTRIES = 4
 
-
 @dataclass(frozen=True)
 class ReceiptList:
     receipts: tuple
     truncated: bool
     as_of: datetime | None
-
 
 class ReceiptListCache:
     def __init__(self, load: Callable[[Session, DepartmentScope], ReceiptList]) -> None:
@@ -58,12 +49,9 @@ class ReceiptListCache:
                 self._entries.popitem(last=False)
             return result
 
-
 _CREATE = threading.Lock()
 
-
 def app_cache(request: Request, name: str, load: Callable[[Session, DepartmentScope], ReceiptList]) -> ReceiptListCache:
-    """The application's one cache called ``name``, created on first use."""
     state = request.app.state
     cache = getattr(state, name, None)
     if cache is None:

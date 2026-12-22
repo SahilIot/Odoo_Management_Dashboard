@@ -1,11 +1,8 @@
 
 from __future__ import annotations
-
 from datetime import datetime
-
 from sqlalchemy import CheckConstraint, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
-
 from app.db.base import Base
 from app.db.types import BigIntPK, JsonDocument, UtcDateTime
 
@@ -13,7 +10,7 @@ READY_STATE = "assigned"
 ORIGIN_TRANSITION = "observed_transition"   # the dashboard saw the receipt in another state, then saw it Ready
 ORIGIN_BASELINE = "baseline"                # first seen already Ready: the real Ready time is unknown
 
-
+# PO receipt Ready-state tracking.
 class PickingReadyTracking(Base):
     __tablename__ = "picking_ready_tracking"
     source_environment: Mapped[str] = mapped_column(String(16), primary_key=True)
@@ -37,13 +34,8 @@ class PickingReadyTracking(Base):
 ORIGIN_SOURCE_STATUS_TIME = "source_status_time"   # first seen in this stage: the time comes from Odoo's own "Status time" (cumulative per stage)
 ORIGIN_OBSERVED_CHANGE = "observed_change"     # the dashboard saw the alert move into this stage: the time is exact for this stay
 
-
+# Incoming Quality alert stage tracking.
 class AlertStageTracking(Base):
-    """Where each Incoming QC NEM quality alert is NOW and since when (dashboard-side, UTC).
-
-    ``stage_entry_at`` is when the alert entered its CURRENT stage. ``status_json`` and ``stage_seconds`` keep Odoo's "Status time" as
-    read at the last observation, so a later stage change can be measured as an exact stay, even for a stage the alert visited before.
-    """
     __tablename__ = "alert_stage_tracking"
     source_environment: Mapped[str] = mapped_column(String(16), primary_key=True)
     alert_id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=False)

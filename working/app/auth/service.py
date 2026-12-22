@@ -1,19 +1,12 @@
-"""Authentication and user-management logic. All functions take a SQLAlchemy session and an explicit time.
-
-Errors carry fixed, generic text. Nothing here logs, and no password, hash or token is ever put in an
-exception, an audit record or a return value other than the one token ``authenticate`` hands back.
-"""
+# Auth and user-management service layer .
 from __future__ import annotations
-
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
-
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-
 from app.auth import audit, passwords, tokens
 from app.auth.locks import lock_administrators
 from app.auth.roles import DEPARTMENT_NAMES, Department, Role, role_department_is_consistent
@@ -27,28 +20,22 @@ USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,63}")
 EMAIL_RE = re.compile(r"[^@\s]{1,64}@[^@\s]{1,189}\.[^@\s]{2,}")
 UNSET: Any = object()
 
-
 class AuthenticationFailed(Exception):
     """Generic: wrong credentials, unknown/locked/inactive account, bad or revoked token."""
-
 
 class PermissionDenied(Exception):
     def __init__(self, reason: str):
         super().__init__("Forbidden")
         self.reason = reason
 
-
 class ValidationFailed(Exception):
     pass
-
 
 class Conflict(Exception):
     pass
 
-
 class NotFound(Exception):
     pass
-
 
 @dataclass(frozen=True)
 class Principal:
@@ -63,21 +50,18 @@ class Principal:
     def scope(self) -> DepartmentScope:
         return DepartmentScope.for_user(self.role, self.department)
 
-
 @dataclass(frozen=True)
 class LoginResult:
     access_token: str
     expires_in: int
     user: User
 
-
-# ---- normalisation -----------------------------------------------------------------------------------------------
+#  normalisation 
 def normalize_username(raw: object) -> str | None:
     if not isinstance(raw, str):
         return None
     name = raw.strip().lower()
     return name if USERNAME_RE.fullmatch(name) else None
-
 
 def normalize_email(raw: object) -> str | None:
     if not isinstance(raw, str):
@@ -87,20 +71,16 @@ def normalize_email(raw: object) -> str | None:
         raise ValidationFailed("The email address is not valid.")
     return email
 
-
 def _department_of(user: User) -> Department | None:
     return Department(user.department_code) if user.department_code else None
 
-
 def ensure_departments(session: Session) -> None:
-    """Idempotently create the five department rows (the migration does the same for a real database)."""
     for dept, name in DEPARTMENT_NAMES.items():
         if session.get(DepartmentRecord, dept.value) is None:
             session.add(DepartmentRecord(code=dept.value, name=name))
     session.commit()
 
-
-# ---- login / token handling ------------------------------------------------------------------------------------------
+#  login / token handling 
 def _fail_login(session: Session, now: datetime, reason: str, user: User | None = None, **extra: Any) -> None:
     audit.record(session, audit.EVENT_LOGIN_FAILURE, "failure", now=now,
                  target_user_id=user.id if user else None, detail={"reason": reason, **extra})
@@ -108,7 +88,6 @@ def _fail_login(session: Session, now: datetime, reason: str, user: User | None 
     # Fixed reason code and the account id only; never the username or anything the caller typed.
     safe_log.log_event("auth", 30, "login_failed", reason=reason, user_id=user.id if user else None)
     raise AuthenticationFailed
-
 
 def authenticate(session: Session, *, username: object, password: object, secret: str, now: datetime,
                  ttl_seconds: int = tokens.DEFAULT_TTL_SECONDS) -> LoginResult:
@@ -141,18 +120,16 @@ def authenticate(session: Session, *, username: object, password: object, secret
     if passwords.needs_rehash(user.password_hash):
         user.password_hash = passwords.hash_password(pw)
     purge_expired_revocations(session, now)
-    audit.record(session, audit.EVENT_LOGIN_SUCCESS, "success", now=now, actor_user_id=user.id)
+    audit.record(session, audit.event_login_success, "success", now=now, actor_user_id=user.id)
     token, _claims = tokens.issue_token(secret, user_id=user.id, token_version=user.token_version, now=now,
                                         ttl_seconds=ttl_seconds)
     session.commit()
     safe_log.log_event("auth", 20, "login_success", user_id=user.id)
     return LoginResult(token, ttl_seconds, user)
 
-
 def purge_expired_revocations(session: Session, now: datetime) -> None:
     session.execute(delete(RevokedToken).where(
         RevokedToken.expires_at < now - timedelta(seconds=tokens.LEEWAY_SECONDS + 1)))
-
 
 def resolve_principal(session: Session, *, secret: str, token: object, now: datetime) -> Principal:
     try:
@@ -166,7 +143,6 @@ def resolve_principal(session: Session, *, secret: str, token: object, now: date
         raise AuthenticationFailed
     return Principal(user.id, user.username, Role(user.role), _department_of(user), claims.jti, claims.expires_at)
 
-
 def logout(session: Session, principal: Principal, *, now: datetime) -> None:
     if session.get(RevokedToken, principal.token_jti) is None:
         session.add(RevokedToken(jti=principal.token_jti, user_id=principal.user_id,
@@ -175,9 +151,7 @@ def logout(session: Session, principal: Principal, *, now: datetime) -> None:
     session.commit()
     safe_log.log_event("auth", 20, "logout", user_id=principal.user_id)
 
-
 def record_denied(session: Session, principal: Principal, reason: str, *, now: datetime, **detail: Any) -> None:
-    """Record an access-denied event in its own commit (the request is about to fail with 403)."""
     session.rollback()
     audit.record(session, audit.EVENT_ACCESS_DENIED, "denied", now=now, actor_user_id=principal.user_id,
                  detail={"reason": reason, **detail})
@@ -185,19 +159,16 @@ def record_denied(session: Session, principal: Principal, reason: str, *, now: d
     safe_log.log_event("auth", 30, "access_denied", reason=reason, user_id=principal.user_id,
                        role=principal.role.value)
 
-
-# ---- user management (administrators only) --------------------------------------------------------------------------------
+#  user management (administrators only) 
 def _require_admin(actor: Principal) -> None:
     if actor.role is not Role.ADMINISTRATOR:
         raise PermissionDenied("not_administrator")
-
 
 def _parse_role(value: object) -> Role:
     try:
         return Role(value)
     except ValueError:
         raise ValidationFailed("The role is not valid.") from None
-
 
 def _parse_department(value: object, session: Session) -> Department | None:
     if value is None:
@@ -210,13 +181,11 @@ def _parse_department(value: object, session: Session) -> Department | None:
         raise ValidationFailed("The department is not valid.")
     return dept
 
-
 def _validated_password(password: object, username: str) -> str:
     try:
         return passwords.hash_password(passwords.validate_password_policy(password, username))
     except passwords.PasswordPolicyError as exc:
         raise ValidationFailed(str(exc)) from None
-
 
 def create_user(session: Session, actor: Principal | None, *, username: object, email: object, password: object,
                 role: object, department: object, now: datetime, bootstrap: bool = False) -> User:
@@ -252,7 +221,6 @@ def create_user(session: Session, actor: Principal | None, *, username: object, 
                  actor_user_id=actor.user_id if actor else None, target_user_id=user.id, detail=detail)
     session.commit()
     return user
-
 
 def update_user(session: Session, actor: Principal, user_id: int, *, now: datetime, email: Any = UNSET,
                 role: Any = UNSET, department: Any = UNSET, is_active: Any = UNSET, password: Any = UNSET) -> User:
@@ -330,23 +298,19 @@ def update_user(session: Session, actor: Principal, user_id: int, *, now: dateti
         raise Conflict("The username or email address is already in use.") from None
     return user
 
-
 def list_users(session: Session, actor: Principal, *, limit: int, offset: int) -> list[User]:
     _require_admin(actor)
     return list(session.scalars(select(User).order_by(User.id).limit(limit).offset(offset)))
 
-
 def list_departments(session: Session, actor: Principal) -> list[DepartmentRecord]:
     _require_admin(actor)
     return list(session.scalars(select(DepartmentRecord).order_by(DepartmentRecord.code)))
-
 
 def active_administrator_count(session: Session, *, excluding_user_id: int | None = None) -> int:
     stmt = select(func.count()).select_from(User).where(User.role == Role.ADMINISTRATOR.value, User.is_active.is_(True))
     if excluding_user_id is not None:
         stmt = stmt.where(User.id != excluding_user_id)
     return session.scalar(stmt) or 0
-
 
 def administrator_count(session: Session) -> int:
     return session.scalar(select(func.count()).select_from(User).where(User.role == Role.ADMINISTRATOR.value)) or 0

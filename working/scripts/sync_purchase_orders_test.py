@@ -1,27 +1,4 @@
-"""MANUAL, TEST-ONLY synchronisation of Odoo ``purchase.order`` into the local dashboard database.
 
-Dry run by default: with no options it prints the plan and does nothing (no prompt, no network, no database).
-``--execute`` performs ONE full synchronisation, interactively:
-
-  1. reads the DASHBOARD_* settings from the process environment (names below; the script never reads a .env file),
-     checks that the local PostgreSQL database is reachable and has the sync tables, BEFORE asking for anything;
-  2. asks you to type the database name (must be exactly ``newera_staging``) and the numeric user id;
-  3. asks for ``YES`` and for ``I ACCEPT PLAIN HTTP FOR TEST`` (the connection is NOT encrypted);
-  4. sends the keyless ``common.version()`` request, and only then asks for the API key, typed with hidden input;
-  5. runs the existing SyncService through the existing read-only provider, with ``odoo_test_http_read``.
-
-Odoo side (TEST only, pinned to http://192.168.1.4:8080): model ``purchase.order`` only; ``fields_get`` once (to check the
-ten approved fields against the real field types) and ``search_read`` in pages of ``--page-size`` rows (default 100,
-keyset paging by id, no offset) with exactly the ten approved fields. Nothing is created, changed or deleted in Odoo.
-Local side: upserts into ``odoo_records`` keyed by (TEST, purchase.order, Odoo id), so running it again is safe, and
-records ``sync_runs`` / ``sync_state`` / ``odoo_field_catalog`` rows. Records deleted in Odoo are NOT removed here.
-
-Environment variable NAMES used (values are never printed): DASHBOARD_JWT_SECRET (required by the settings loader),
-DASHBOARD_DEV_DATABASE_URL (local PostgreSQL, no password in it; the password comes from ~/.pgpass), and optionally
-DASHBOARD_ODOO_WEB_URL (only to show the link check). The API key is never read from the environment or a file.
-
-The summary prints counts only: no record names, suppliers or amounts, and no credentials.
-"""
 from __future__ import annotations
 
 import argparse
@@ -75,7 +52,7 @@ def plan_lines(page_size: int) -> list[str]:
 
 
 class _CountingProvider:
-    """Wraps the read-only provider to count batches and rows fetched. It adds no capability."""
+   
     source_environment = "TEST"
 
     def __init__(self, inner):
@@ -96,7 +73,7 @@ def _ask(prompt: str, input_fn: Callable[[str], str]) -> str:
 
 
 def check_database(engine) -> str | None:
-    """None when the local database answers and has the sync tables; otherwise a fixed message (never the address)."""
+   
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1")).scalar_one()

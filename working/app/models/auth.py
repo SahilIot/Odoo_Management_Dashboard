@@ -1,17 +1,8 @@
-"""Authentication tables: departments, users, revoked tokens and the audit log.
-
-Role design: a CHECK-constrained ``role`` column on ``users`` instead of a roles table. There are exactly
-three fixed roles, each user has exactly one, and permissions live in code, so a roles table and a join
-would add moving parts without adding capability. If roles ever become data-driven (custom roles, many
-roles per user), that is a deliberate migration.
-"""
+# Main Auth and audit db models.
 from __future__ import annotations
-
 from datetime import datetime, timezone
-
 from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, UniqueConstraint, true
 from sqlalchemy.orm import Mapped, mapped_column
-
 from app.auth.roles import Department, Role
 from app.db.base import Base
 from app.db.types import BigIntPK, JsonDocument, UtcDateTime
@@ -19,7 +10,6 @@ from app.db.types import BigIntPK, JsonDocument, UtcDateTime
 _ROLES_SQL = ", ".join(f"'{r.value}'" for r in Role)
 _DEPARTMENTS_SQL = ", ".join(f"'{d.value}'" for d in Department)
 OUTCOMES = ("success", "failure", "denied")
-
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -61,7 +51,6 @@ class User(Base):
 
 
 class RevokedToken(Base):
-    """Logout / revocation list keyed by the token's ``jti``. Rows can be purged after ``expires_at``."""
     __tablename__ = "revoked_tokens"
     jti: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(BigIntPK, ForeignKey("users.id"), nullable=False)
@@ -71,7 +60,6 @@ class RevokedToken(Base):
 
 
 class AuditLog(Base):
-    """Security events. ``detail`` holds only allow-listed, short, non-secret values (see app.auth.audit)."""
     __tablename__ = "audit_logs"
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
     occurred_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)

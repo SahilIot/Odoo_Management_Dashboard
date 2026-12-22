@@ -1,29 +1,21 @@
-"""Request and response models. Requests reject unknown fields (no mass assignment); responses never
-include password hashes or token internals."""
+# Auth and User management Schema Module.
 from __future__ import annotations
-
 from datetime import datetime
 from typing import Any
-
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-
 from app.auth.roles import Department, Role
-
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
 
 class LoginRequest(_Strict):
     username: str = Field(min_length=1, max_length=256)
     password: str = Field(min_length=1, max_length=1024)
 
-
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in: int
-
 
 class CreateUserRequest(_Strict):
     username: str = Field(max_length=256)
@@ -31,7 +23,6 @@ class CreateUserRequest(_Strict):
     password: str = Field(max_length=1024)
     role: Role
     department: Department | None = None
-
 
 class UpdateUserRequest(_Strict):
     email: str | None = Field(default=None, max_length=512)
@@ -55,7 +46,6 @@ class UpdateUserRequest(_Strict):
     def changes(self) -> dict[str, Any]:
         return {name: getattr(self, name) for name in self.model_fields_set}
 
-
 class UserOut(BaseModel):
     id: int
     username: str
@@ -68,12 +58,9 @@ class UserOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-
 class DepartmentOut(BaseModel):
     code: str
     name: str
-
-
 def user_out(user, now: datetime) -> UserOut:
     return UserOut(
         id=user.id, username=user.username, email=user.email, role=Role(user.role),

@@ -1,12 +1,9 @@
-
+# GR ENtries- Pending 3+ days
 from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-
 from fastapi import Request
 from sqlalchemy.orm import Session
-
 from app.auth.scope import DepartmentScope
 from app.models.sync import OdooRecord
 from app.purchases import rules
@@ -18,14 +15,10 @@ from app.sync.approved_fields import GR_OPERATION_TYPE
 MIN_AGE = timedelta(hours=72)
 PENDING_STATES = ("draft", "waiting", "confirmed", "assigned")
 
-
 def is_gr_type(picking_type: tuple[int, str] | None) -> bool:
-    """Odoo shows an operation type as "Company: Name"; the NAME after the last ': ' must be exactly the GR type (case-insensitive)."""
     return picking_type is not None and picking_type[1].rsplit(": ", 1)[-1].strip().casefold() == GR_OPERATION_TYPE.casefold()
 
-
 utc = rules.as_utc
-
 
 @dataclass(frozen=True)
 class GrEntry:
@@ -40,7 +33,6 @@ class GrEntry:
 
 
 def to_gr(row) -> GrEntry | None:
-    """A cached stock.picking row -> GrEntry, or None unless it is a PENDING entry of the GR type with a readable creation date."""
     if not rules.valid_record_id(row.odoo_id):
         return None
     d = row.data if isinstance(row.data, dict) else {}

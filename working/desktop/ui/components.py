@@ -1,6 +1,4 @@
-"""Shared interactive parts used by every page: counting number, skeletons, refresh button, icon tile, search field, themed dropdown and
-the page cross-fade. Colours come from the theme tokens only; nothing here knows about the service or about record types.
-"""
+
 from __future__ import annotations
 
 from typing import Mapping, Sequence

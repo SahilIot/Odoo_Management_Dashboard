@@ -60,7 +60,7 @@ class ApiClient:
         self._set_token(None)
         self._http.close()
 
-    # ---- transport -----------------------------------------------------------------------------------------------
+    #  transport 
     def _request(self, method: str, path: str, *, json: Any = None, params: dict | None = None, auth: bool = True,
                  timeout: float | None = None) -> Any:
         url = self._base_url + path
@@ -105,9 +105,8 @@ class ApiClient:
         except ValueError:
             raise UnexpectedResponse() from None
 
-    # ---- authentication ------------------------------------------------------------------------------------------
+    # authentication 
     def login(self, username: str, password: str) -> int:
-        """Signs in and keeps the token in memory. Returns the token lifetime in seconds (the token is not exposed)."""
         if not isinstance(username, str) or not isinstance(password, str) or not username.strip() or not password:
             raise LoginFailed()
         self._set_token(None)
@@ -126,14 +125,13 @@ class ApiClient:
         return models.parse_current_user(self._request("GET", "/auth/me"))
 
     def logout(self, *, timeout: float | None = None) -> None:
-        """Revokes the token on the server and ALWAYS forgets it locally, even if the request fails."""
         try:
             if self._get_token() is not None:
                 self._request("POST", "/auth/logout", timeout=timeout)
         finally:
             self._set_token(None)
 
-    # ---- administrator --------------------------------------------------------------------------------------------
+    # administrator 
     def list_users(self, *, limit: int = 50, offset: int = 0) -> list[models.UserRow]:
         if not (type(limit) is int and 1 <= limit <= MAX_PAGE_SIZE and type(offset) is int and offset >= 0):
             raise RejectedRequest()
@@ -143,28 +141,24 @@ class ApiClient:
     def list_departments(self) -> list[models.DepartmentRow]:
         return models.parse_list(self._request("GET", "/admin/departments"), models.parse_department_row)
 
-    # ---- PO Receipt NEM - Delayed Orders (read-only) --------------------------------------------------------------
+    #  PO Receipt NEM - Delayed Orders (read-only) 
     def list_nem_delays(self, *, page: int = 1, page_size: int = 25) -> nem_models.NemPage:
-        """Ready PO Receipts NEM receipts with Delay Count 5 or more (read-only, one GET)."""
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
             raise RejectedRequest()
         return nem_models.parse_nem_page(self._request("GET", "/purchases/receipts/nem-delayed", params={"page": page, "page_size": page_size}))
 
     def list_gr_pending(self, *, page: int = 1, page_size: int = 25) -> gr_models.GrPage:
-        """GR entries (PO RETURNS (GR) NEM) still pending that were created 3 days or more ago (read-only, one GET)."""
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
             raise RejectedRequest()
         return gr_models.parse_gr_page(self._request("GET", "/purchases/receipts/gr-pending", params={"page": page, "page_size": page_size}))
 
     def list_incoming_qc_aging(self, *, page: int = 1, page_size: int = 25) -> aging_models.AgingPage:
-        """Incoming QC NEM quality alerts in their current stage for 3 days or more (read-only, one GET)."""
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
             raise RejectedRequest()
         return aging_models.parse_aging_page(
             self._request("GET", "/purchases/incoming-qc-nem/stage-aging", params={"page": page, "page_size": page_size}))
 
     def list_incoming_qc_ready(self, *, page: int = 1, page_size: int = 25) -> incoming_models.IncomingPage:
-        """Incoming QC NEM receipts the dashboard has observed Ready for 48 hours or more (read-only, one GET)."""
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
             raise RejectedRequest()
         return incoming_models.parse_incoming_page(

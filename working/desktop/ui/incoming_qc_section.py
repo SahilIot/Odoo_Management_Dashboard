@@ -1,10 +1,4 @@
-"""Incoming QC NEM: every receipt that is Ready now, with the time the DASHBOARD has observed it Ready and a 48-hour mark.
 
-The Ready time is what this dashboard saw during its synchronisations, never a verified source-system transition time; receipts that were
-already Ready when tracking began are counted from the first time the dashboard saw them and are marked with an asterisk. The small bar under
-the time shows how much of the 48 hours has passed. The last column opens the receipt in the source system through a link the service built
-from the record's own id; it is re-checked before it is used. Read-only.
-"""
 from __future__ import annotations
 
 from desktop.api.incoming_models import ORIGIN_BASELINE

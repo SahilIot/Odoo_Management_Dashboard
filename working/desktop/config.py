@@ -1,4 +1,4 @@
-"""Backend address handling. Only loopback addresses are accepted (this phase talks to a local backend)."""
+
 from __future__ import annotations
 
 import ipaddress
@@ -25,7 +25,7 @@ def is_loopback_host(host: str | None) -> bool:
 
 
 def validate_backend_url(url: object) -> str:
-    """Returns the normalised base address (no trailing slash) or raises BackendUrlError."""
+
     if not isinstance(url, str) or not url or len(url) > 200 or any(c.isspace() or ord(c) < 32 for c in url):
         raise BackendUrlError("The backend address is not valid.")
     try:

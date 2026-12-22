@@ -1,8 +1,4 @@
-"""Secure-transport rules for any future connection to Odoo.
 
-There is deliberately no network code here. This module only decides whether an address may be used.
-Credentials must never cross plain HTTP, so only ``https`` addresses with a host name are accepted.
-"""
 from __future__ import annotations
 
 from urllib.parse import urlsplit

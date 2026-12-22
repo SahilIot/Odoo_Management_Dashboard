@@ -1,11 +1,8 @@
-"""POST /auth/login, POST /auth/logout, GET /auth/me."""
+# Auth API router .
 from __future__ import annotations
-
 from datetime import datetime
-
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
-
 from app.api.deps import get_now, get_principal, get_session, unauthenticated
 from app.api.schemas import LoginRequest, TokenResponse, UserOut, user_out
 from app.auth import service

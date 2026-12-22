@@ -1,51 +1,8 @@
-"""Dashboard settings.
-
-These are the dashboard backend's own settings. They are separate from the Odoo settings in
-``app/config.py``, which stays the only place that knows about Odoo.
-
-Rules this module enforces:
-
-* Settings are built ONLY from a mapping that the caller passes in. This module never reads the
-  process environment and never reads a .env file. Whoever starts the application decides what to
-  pass (for example the process environment), so tests can pass any mapping they like.
-* ``DASHBOARD_JWT_SECRET`` is required, must be at least 32 bytes (UTF-8) and must not be trivial.
-  It has no default value. It never appears in repr, str, error messages or logs.
-* The bind address defaults to 127.0.0.1 and must pass ``app.config.assert_loopback``.
-* The dashboard's primary database is PostgreSQL, always. There is no SQLite option here and no
-  fallback to another database: if no PostgreSQL address is configured the value is simply ``None`` and
-  code that needs the database must call ``require_database_url()``, which refuses.
-* Each environment has its own database variable and only the selected one is used. The other
-  environment's variable must not be present, so the two cannot be mixed up.
-* A database on another machine must ask for an encrypted connection (``sslmode``).
-* Unknown ``DASHBOARD_*`` names are refused (names only, never values), so a typo cannot silently
-  fall back to a default.
-
-Variables (all optional except the secret; a blank value counts as not set):
-
-    DASHBOARD_JWT_SECRET        required, at least 32 bytes
-    DASHBOARD_ENV               ``development`` (default) or ``production``
-    DASHBOARD_BIND_HOST         default 127.0.0.1, loopback only
-    DASHBOARD_PORT              default 8000, 1024 to 65535
-    DASHBOARD_DEV_DATABASE_URL  used when DASHBOARD_ENV is development; ``postgresql+psycopg://...``
-    DASHBOARD_PROD_DATABASE_URL used when DASHBOARD_ENV is production;  ``postgresql+psycopg://...``
-    DASHBOARD_LOG_LEVEL         optional; DEBUG, INFO, WARNING or ERROR. Default INFO in development and
-                                WARNING in production. DEBUG is refused in production.
-    DASHBOARD_LOG_FILE          optional; absolute path of a log file (rotated at 5 MB, 5 files, mode 0600).
-                                Without it, safe log lines go to standard error. An unusable path never
-                                stops the application starting.
-    DASHBOARD_ODOO_WEB_URL      optional; the Odoo WEB address used only to build "Open in Odoo" links
-                                (scheme, host and optional port; no path, no credentials). It is separate
-                                from the XML-RPC settings, is never used to connect, and production
-                                requires https.
-
-Database addresses contain a password. They are never echoed back and never printed.
-"""
+# Dashboard central configuration and environment-variable validation module.
 from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
-
 from app.config import BIND_HOST, DEFAULT_PORT, ConfigError, assert_loopback
 
 __all__ = [
@@ -98,7 +55,6 @@ class DashboardSettings:
 
     @property
     def docs_enabled(self) -> bool:
-        """Interactive API docs only in development."""
         return self.environment == ENV_DEVELOPMENT
 
     @property
@@ -106,7 +62,6 @@ class DashboardSettings:
         return "postgresql" if self.database_url else None
 
     def require_database_url(self) -> str:
-        """The PostgreSQL address for the selected environment, or a refusal. There is no fallback."""
         if not self.database_url:
             raise ConfigError(f"{_DATABASE_VARIABLE[self.environment]} is not set. The dashboard has no "
                               f"fallback database; configure a PostgreSQL address.")
@@ -122,7 +77,7 @@ class DashboardSettings:
 
 
 def _text(environ: Mapping[str, str], name: str) -> str | None:
-    """Return the value as text, or None when it is missing or blank. Never echoes the value."""
+   
     if name not in environ:
         return None
     raw = environ[name]
@@ -193,9 +148,7 @@ def _port(environ: Mapping[str, str]) -> int:
 
 
 def _check_postgres_url(name: str, value: str) -> None:
-    """Shape checks only. Nothing here connects, resolves a name or echoes the value."""
-    # '#' is refused outright: Python's URL parser treats it as the start of a fragment and ignores the rest,
-    # while SQLAlchemy/libpq read the same text as part of the address (host/option smuggling).
+    3
     if (len(value) > _MAX_URL_LENGTH or value != value.strip() or "#" in value
             or any(ch.isspace() or ord(ch) < 32 for ch in value)):
         raise ConfigError(f"{name} is not a valid database address.")
@@ -233,11 +186,7 @@ def _database_url(environ: Mapping[str, str], environment: str) -> str | None:
 
 
 def validate_web_link_base(value: object, *, require_https: bool = False) -> str:
-    """The normalised Odoo web base address (``scheme://host[:port]``, no trailing slash) or ConfigError.
-
-    Shape checks only: nothing connects or resolves a name. The value is used solely as the prefix of
-    "Open in Odoo" links, so a path, query, fragment or credentials are refused.
-    """
+ 
     bad = ConfigError(f"{VAR_ODOO_WEB_URL} must be http(s)://host[:port] with no path, query, fragment or credentials.")
     if (not isinstance(value, str) or not value or len(value) > 200 or value != value.strip()
             or any(ch.isspace() or ord(ch) < 32 or ord(ch) > 126 for ch in value) or any(ch in value for ch in "#?;\\@%")):
@@ -284,7 +233,7 @@ def _log_level(environ: Mapping[str, str], environment: str) -> str:
 
 
 def _log_file(environ: Mapping[str, str]) -> str | None:
-    """Text checks only (the file system is looked at when logging starts). The value is never echoed."""
+   
     value = _text(environ, VAR_LOG_FILE)
     if value is None:
         return None
@@ -295,10 +244,7 @@ def _log_file(environ: Mapping[str, str]) -> str | None:
 
 
 def load_dashboard_settings(environ: Mapping[str, str]) -> DashboardSettings:
-    """Build the settings from ``environ``. The mapping is required and is never modified.
 
-    Nothing else is consulted: not the process environment, not a .env file.
-    """
     if not isinstance(environ, Mapping):
         raise TypeError("load_dashboard_settings() needs an explicit mapping of names to text values.")
     _check_names(environ)

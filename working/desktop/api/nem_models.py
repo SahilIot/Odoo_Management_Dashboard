@@ -1,9 +1,4 @@
-"""Typed, validated view of ``GET /purchases/receipts/nem-delayed`` (PO Receipt NEM - Delayed Orders).
 
-Anything missing or of the wrong type is an ``UnexpectedResponse``. The Delay Count is the number Odoo stores; the desktop never
-calculates one. The Odoo link is accepted only if it is exactly the stock.picking form link of that row's own record id on the
-configured base address.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass

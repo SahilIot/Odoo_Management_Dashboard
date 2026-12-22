@@ -1,13 +1,4 @@
-"""Reusable themed building blocks (Stage 7B.1a): card, panel, KPI card, status chip, segmented control, banners, empty and
-loading states, section headings, fact grid and read-only inspector parts.
 
-Rules every component follows:
-* colours, sizes and fonts come only from the injected token mapping (``theme.get_tokens``); a widget never names a colour;
-* ``apply_theme(tokens)`` restyles a component (and its children) without rebuilding it;
-* meaning is never carried by colour alone: states always add an icon and a text name, and each component sets an accessible name;
-* every label is plain text, so values coming from data can never be interpreted as markup;
-* no purchase-specific or API-model knowledge lives here: components take plain strings and numbers.
-"""
 from __future__ import annotations
 
 from typing import Iterable, Mapping, Sequence
@@ -105,9 +96,9 @@ def _label_css(tokens: Tokens, color: str, size: str, weight: str = "weight_regu
     return f"color: {tokens[color]}; font-size: {tokens[size]}pt; font-weight: {tokens[weight]}; background: transparent; border: none;"
 
 
-# ---- Card / Panel / heading -------------------------------------------------------------------------------------------------------
+#  Card / Panel / heading 
 class Card(QFrame, Themed):
-    """A surface with a subtle border. ``body`` is the layout to add content to."""
+   
 
     def __init__(self, tokens: Tokens, parent: QWidget | None = None):
         super().__init__(parent)
@@ -127,7 +118,7 @@ class Card(QFrame, Themed):
 
 
 class SectionHeading(QWidget, Themed):
-    """A title with an optional one-line subtitle and an optional icon."""
+ 
 
     def __init__(self, title: str, tokens: Tokens, subtitle: str | None = None, icon: str | None = None, parent: QWidget | None = None):
         super().__init__(parent)
@@ -156,7 +147,6 @@ class SectionHeading(QWidget, Themed):
 
 
 class Panel(Card):
-    """A card with a section heading; add content to ``body``."""
 
     def __init__(self, title: str, tokens: Tokens, subtitle: str | None = None, icon: str | None = None, parent: QWidget | None = None):
         super().__init__(tokens, parent)
@@ -165,9 +155,8 @@ class Panel(Card):
         self.setAccessibleName(title)
 
 
-# ---- Status chip --------------------------------------------------------------------------------------------------------------------
+# Status chip 
 class StatusChip(QFrame, Themed):
-    """A small pill: tinted background, an icon and the text. The state's name is part of the accessible name."""
 
     def __init__(self, text: str, state: str, tokens: Tokens, icon: str | None = None, parent: QWidget | None = None):
         if state not in STATES:
@@ -214,9 +203,9 @@ class StatusChip(QFrame, Themed):
         self._icon.set_icon(STATE_ICONS[self._state], self._state)
 
 
-# ---- Segmented control --------------------------------------------------------------------------------------------------------------
+#  Segmented control 
 class SegmentedControl(QFrame, Themed):
-    """A row of mutually exclusive options (for example Light / Dark). Left/Right arrows move the selection."""
+
 
     changed = Signal(str)
 
@@ -317,9 +306,8 @@ class SegmentedControl(QFrame, Themed):
             f"QFrame#Segmented QPushButton:disabled {{ color: {t['disabled_fg']}; background: transparent; }}")
 
 
-# ---- Banner / empty / loading --------------------------------------------------------------------------------------------------------
+# Banner / empty / loading 
 class StateBanner(QFrame, Themed):
-    """A full-width message: error, partial data, out of date, information or success; with an optional action button."""
 
     action_clicked = Signal()
 
@@ -365,7 +353,7 @@ class StateBanner(QFrame, Themed):
 
 
 class EmptyState(QFrame, Themed):
-    """Centred "nothing here" message with an icon, a title and an explanation."""
+   
 
     def __init__(self, title: str, text: str, tokens: Tokens, icon: str = "info", parent: QWidget | None = None):
         super().__init__(parent)
@@ -394,7 +382,6 @@ class EmptyState(QFrame, Themed):
 
 
 class _Bar(QWidget):
-    """Thin indeterminate bar, painted from tokens."""
 
     def __init__(self, tokens: Tokens):
         super().__init__()
@@ -418,7 +405,6 @@ class _Bar(QWidget):
 
 
 class LoadingState(QFrame, Themed):
-    """"Loading ..." with a thin moving bar. The timer runs only between ``start()`` and ``stop()``."""
 
     def __init__(self, text: str, tokens: Tokens, parent: QWidget | None = None):
         super().__init__(parent)
@@ -461,13 +447,8 @@ class LoadingState(QFrame, Themed):
         self.bar.update()
 
 
-# ---- KPI card -------------------------------------------------------------------------------------------------------------------------
+# KPI card 
 class KpiCard(QFrame, Themed):
-    """Title, main value, supporting text; optionally an icon, a semantic state and a small visual (for example a MiniBar).
-
-    A state is shown as an icon and its name next to the title as well as by colour. With ``interactive=True`` the card takes
-    keyboard focus, shows hover / selected / focus states and emits ``clicked`` on click, Enter or Space.
-    """
 
     clicked = Signal()
 
@@ -514,7 +495,7 @@ class KpiCard(QFrame, Themed):
         self._restyle()
         self._name()
 
-    # -- state ---------------------------------------------------------------------------------------------------------------------
+    # state
     @property
     def state(self) -> str | None:
         return self._state
@@ -558,7 +539,7 @@ class KpiCard(QFrame, Themed):
             parts.append("selected")
         self.setAccessibleName(". ".join(parts))
 
-    # -- interaction ---------------------------------------------------------------------------------------------------------------
+    #  interaction 
     def event(self, e) -> bool:  # noqa: N802
         if self._interactive and e.type() in (QEvent.HoverEnter, QEvent.HoverLeave):
             self._hover = e.type() == QEvent.HoverEnter
@@ -602,9 +583,8 @@ class KpiCard(QFrame, Themed):
                                            "background: transparent; border: none;")
 
 
-# ---- Fact grid and inspector ---------------------------------------------------------------------------------------------------------
+# Fact grid and inspector 
 class FactGrid(QWidget, Themed):
-    """Label / value pairs in two columns. Missing values show a dash, never a guess."""
 
     def __init__(self, tokens: Tokens, facts: Iterable[tuple[str, object]] = (), parent: QWidget | None = None):
         super().__init__(parent)
@@ -643,8 +623,7 @@ class FactGrid(QWidget, Themed):
 
 
 class InspectorSection(QWidget, Themed):
-    """A small heading above a fact grid."""
-
+  
     def __init__(self, title: str, tokens: Tokens, facts: Iterable[tuple[str, object]] = (), parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -663,8 +642,6 @@ class InspectorSection(QWidget, Themed):
 
 
 class InspectorHeader(QWidget, Themed):
-    """Title, a subtitle and a status chip for the record being inspected."""
-
     def __init__(self, title: str, tokens: Tokens, subtitle: str | None = None, chip_text: str | None = None,
                  state: str = "neutral", parent: QWidget | None = None):
         super().__init__(parent)
@@ -689,7 +666,6 @@ class InspectorHeader(QWidget, Themed):
 
 
 class Inspector(Card):
-    """A read-only detail panel: header, sections of facts, or an empty state. It never edits or opens anything."""
 
     def __init__(self, tokens: Tokens, empty_title: str = "Nothing selected", empty_text: str = "Select a row to see its details.",
                  parent: QWidget | None = None):

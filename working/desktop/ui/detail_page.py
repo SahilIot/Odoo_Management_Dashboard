@@ -1,8 +1,4 @@
-"""A full-page detail view: title with the record count, the cached-data note, a filter row and ONE section (a table with paging
-and Open in Odoo links).
 
-The page fills the window: the table takes the free height and scrolls inside its card, so its header and the paging stay in view.
-"""
 from __future__ import annotations
 
 from typing import Mapping

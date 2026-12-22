@@ -1,17 +1,4 @@
-"""Development-only launcher for the dashboard backend (loopback only).
 
-Configuration comes ONLY from the process environment (``DASHBOARD_*`` names). This program reads no
-file at all: no configuration files, and the contents of ``~/.pgpass`` are never read (only its
-permission bits are looked at with ``os.stat``). Database authentication is left to PostgreSQL's own
-password file, so the database URL must not contain a password.
-
-It refuses production, any non-local database host, and a set of libpq environment variables that could
-redirect the connection or carry a password. It never prints a database address, a password or a secret.
-It does not connect to PostgreSQL or Odoo, and it changes no schema.
-
-    python -B scripts/run_dev_server.py --check-config    # validate and print a safe summary only
-    python -B scripts/run_dev_server.py                    # start on 127.0.0.1
-"""
 from __future__ import annotations
 
 import os
@@ -41,7 +28,7 @@ class _Refused(Exception):
 
 
 def _check_database_url(url: str) -> str:
-    """Returns the host class for the summary. Raises _Refused with fixed text; never echoes the URL."""
+   
     if "#" in url:
         raise _Refused(f"{VAR_DEV_URL} must not contain '#' (it would be read differently by the database driver).")
     try:
@@ -66,7 +53,7 @@ def _check_database_url(url: str) -> str:
 
 
 def _check_with_engine_parser(url: str) -> None:
-    """Re-check with the parser the database engine itself uses, so both readings must agree (fail closed)."""
+   
     from sqlalchemy.engine import make_url
 
     try:
@@ -86,7 +73,7 @@ def _check_with_engine_parser(url: str) -> None:
 
 
 def _pgpass_warning(home: str | None, stat_fn: Callable[..., os.stat_result]) -> str | None:
-    """Warn-only, permission bits only. The file's contents are never opened."""
+   
     if os.name != "posix":
         return None
     path = os.path.join(home if home is not None else os.path.expanduser("~"), ".pgpass")

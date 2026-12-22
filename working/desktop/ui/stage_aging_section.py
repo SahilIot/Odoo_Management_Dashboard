@@ -1,8 +1,4 @@
-"""Incoming Quality Alert - Stage Aging: alerts that have stayed in their current stage for 3 days or more, longest first.
 
-The times come from the service. A time taken from Odoo's own status time is marked, because it adds up earlier visits to the same stage.
-The last column opens the alert in the source system; the link is re-checked before it is used. Read-only.
-"""
 from __future__ import annotations
 
 from desktop.api.aging_models import ORIGIN_SOURCE

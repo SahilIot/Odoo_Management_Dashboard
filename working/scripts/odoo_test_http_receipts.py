@@ -26,7 +26,7 @@ def _is_id(value: Any) -> bool:
 
 
 def check_search_read(model: str, args: Any, kwargs: Any) -> tuple[list, dict]:
-    """Returns the validated (args, kwargs) or raises ProviderError('bad_request'). Pure; sends nothing."""
+   
     bad = ProviderError("bad_request", "The search_read request is not on the approved shape.")
     fixed = RECEIPT_DOMAIN_FILTERS.get(model, [])      # a model without a fixed filter (the stage list) is read whole, keyset by id
     if not isinstance(args, list) or len(args) != 1 or not isinstance(args[0], list):

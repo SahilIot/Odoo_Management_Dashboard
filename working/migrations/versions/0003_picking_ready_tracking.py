@@ -1,11 +1,4 @@
-"""Dashboard-observed Ready tracking of Odoo receipts.
 
-Revision ID: 0003
-Revises: 0002
-
-Adds one table, ``picking_ready_tracking``. Nothing is inserted by the migration; rows appear only after a successful stock.picking
-synchronisation. Reviewed, not executed.
-"""
 import sqlalchemy as sa
 from alembic import op
 

@@ -1,12 +1,10 @@
-
+# INcoming Quality Control module.
+# Two features : 1 Ready receipts listing and 2 Stage aging listing.
 from __future__ import annotations
-
 from datetime import datetime
-
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-
 from app.api.common import (DEFAULT_PAGE_SIZE, MAX_PAGE, MAX_PAGE_SIZE, NO_STORE, LinkInfo, Ref, link_base, link_info, page_count, to_ref)
 from app.api.deps import get_now, get_session
 from app.api.purchase_access import require_purchase_access
@@ -31,7 +29,6 @@ class IncomingItem(BaseModel):
     scheduled_date: str | None
     record_url: str | None
 
-
 class IncomingPage(BaseModel):
     title: str
     min_hours: int
@@ -44,13 +41,11 @@ class IncomingPage(BaseModel):
     as_of: str | None
     link: LinkInfo
 
-
 @router.get("/ready", response_model=IncomingPage)
 def incoming_ready(request: Request, response: Response, page: int = Query(1, ge=1, le=MAX_PAGE),
                    page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
                    principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session),
                    now: datetime = Depends(get_now)) -> IncomingPage:
-    """Every Incoming QC NEM receipt that is Ready now, longest observed Ready first, each flagged when observed Ready for 48 hours or more."""
     response.headers.update(NO_STORE)
     found = incoming_qc.listing(session, principal.scope, now, page, page_size)
     base = link_base(request)
@@ -95,7 +90,6 @@ def incoming_stage_aging(request: Request, response: Response, page: int = Query
                          page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
                          principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session),
                          now: datetime = Depends(get_now)) -> AgingPage:
-    """Incoming QC NEM quality alerts that have stayed in their CURRENT stage for 72 hours or more, longest first."""
     response.headers.update(NO_STORE)
     found = stage_aging.listing(session, principal.scope, now, page, page_size)
     base = link_base(request)

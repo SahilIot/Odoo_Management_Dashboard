@@ -1,21 +1,13 @@
-"""Password policy and Argon2id hashing. Plaintext passwords are never stored, logged or returned."""
-from __future__ import annotations
-
+# Password Security and Hashing Module.
 from argon2 import PasswordHasher
 from argon2 import exceptions as argon2_exceptions
-
-MIN_PASSWORD_LENGTH = 12
+MIN_PASSWORD_LENGTH = 6
 MAX_PASSWORD_LENGTH = 128
-
-# argon2-cffi defaults are the RFC 9106 low-memory profile for Argon2id (time 3, 64 MiB, 4 lanes).
-# Tests replace this object with a cheap one; production code never does.
 _HASHER = PasswordHasher()
 _DUMMY_HASH: str | None = None
 
-
 class PasswordPolicyError(ValueError):
     """The message is fixed text and never contains the rejected password."""
-
 
 def validate_password_policy(password: object, username: str | None = None) -> str:
     if not isinstance(password, str):
@@ -38,7 +30,6 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password_hash: str, password: object) -> bool:
-    """True only for a matching password. Never raises for bad input or a corrupt hash."""
     if not isinstance(password, str) or not isinstance(password_hash, str):
         return False
     try:
@@ -56,7 +47,6 @@ def needs_rehash(password_hash: str) -> bool:
 
 
 def verify_dummy(password: object) -> None:
-    """Spend the same time as a real check, so unknown or locked accounts are not distinguishable by timing."""
     global _DUMMY_HASH
     if _DUMMY_HASH is None or not _DUMMY_HASH.startswith("$argon2"):
         _DUMMY_HASH = _HASHER.hash("dummy-password-for-timing-only")

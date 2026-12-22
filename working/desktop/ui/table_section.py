@@ -1,9 +1,4 @@
-"""The shared list behind the four detail pages: loading, table, messages, paging, the verified link and the optional search / filter / sort.
 
-Without a search or filter the list is exactly what the service returns, page by page and in the service's own order. As soon as the reader
-searches, filters or sorts, every matching record is read once through the SAME read-only listing (100 per request) and narrowed in memory,
-so a search always covers the whole list and never just the visible page. Totals always come from the service; nothing is recalculated.
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -49,13 +44,13 @@ def as_of_text(as_of: str | None) -> str:
 
 
 def ist_datetime(iso_utc: str | None) -> str:
-    """'2026-12-06T08:00:00Z' -> '2026-12-06 13:30 IST' (Asia/Kolkata). Missing or unreadable -> a dash."""
+    
     moment = parse_utc(iso_utc)
     return DASH if moment is None else (moment + IST).strftime("%Y-%m-%d %H:%M") + " IST"
 
 
 def duration_text(seconds: int) -> str:
-    """'2 d 3 h' for a day or more, otherwise '5 h 10 m'. Never negative."""
+   
     minutes = max(0, int(seconds)) // 60
     days, rest = divmod(minutes, 1440)
     hours, mins = divmod(rest, 60)
@@ -63,7 +58,7 @@ def duration_text(seconds: int) -> str:
 
 
 def link_item(text: str, record_id: int, tokens: Tokens) -> QTableWidgetItem:
-    """A table cell that looks and behaves like a link: underlined, in the accent colour, carrying the record id."""
+   
     item = QTableWidgetItem(text)
     item.setFlags(item.flags() & ~Qt.ItemIsEditable)
     font = QFont(item.font())
@@ -84,7 +79,7 @@ def order_id_at(table, row: int, column: int = 0) -> int | None:
 
 @dataclass(frozen=True)
 class View:
-    """What the reader asked to see. The default is the service's own list."""
+  
     text: str = ""
     status: str = ANY
     dates: str = ANY
@@ -100,7 +95,7 @@ class View:
 
 
 class MessagePanel(QFrame, Themed):
-    """One message with an icon: a slim notice above the table, or a centred explanation when there is no table to show."""
+   
 
     KINDS = {"notice": ("info", "info"), "error": ("warning", "overdue"), "empty": ("success", "normal"), "nothing": ("search", "neutral")}
 
@@ -152,7 +147,7 @@ class MessagePanel(QFrame, Themed):
 
 
 class TableSection(QWidget, Themed):
-    """Subclasses name the list, its columns, its request and how one record becomes a row of cells."""
+ 
 
     session_expired = Signal()
     updated = Signal()                                   # the total or the visible rows changed (also after a failure)
@@ -270,7 +265,7 @@ class TableSection(QWidget, Themed):
         label.setTextFormat(Qt.PlainText)
         return label
 
-    # ---- what a subclass provides ------------------------------------------------------------------------------------------------
+    # what a subclass provides 
     def fetch(self, page: int, page_size: int) -> Any:                         # runs on a worker thread
         raise NotImplementedError
 
@@ -292,7 +287,7 @@ class TableSection(QWidget, Themed):
     def sort_key(self, order: str) -> tuple[Callable[[Any], Any], bool]:       # (key, descending)
         raise NotImplementedError
 
-    # ---- page interface ----------------------------------------------------------------------------------------------------------
+    #  page interface 
     @property
     def connected(self) -> bool:
         return self._api is not None and self._runner is not None
@@ -316,7 +311,6 @@ class TableSection(QWidget, Themed):
             self._request()
 
     def apply_view(self, view: View) -> None:
-        """Search, filter or sort. Reads the rest of the list only when it is needed and not already here."""
         if view == self.view or not self.connected:
             return
         self.view, self.page = view, 1
@@ -325,7 +319,7 @@ class TableSection(QWidget, Themed):
         else:
             self._request()
 
-    # ---- requests ------------------------------------------------------------------------------------------------------------------
+    # requests 
     def _request(self) -> None:
         self._generation += 1
         generation, page, size, everything = self._generation, self.page, self.page_size(), self.view.active
@@ -341,7 +335,7 @@ class TableSection(QWidget, Themed):
                             lambda result: self._ok(generation, *result), lambda exc: self._failed(generation, exc))
 
     def _fetch_everything(self) -> tuple[Any, tuple, bool]:
-        """Every record of the list in the service's order. A record that moved between two pages meanwhile is kept once."""
+      
         first = data = self.fetch(1, FETCH_SIZE)
         found = {record.id: record for record in first.items}
         page = 1
@@ -391,7 +385,7 @@ class TableSection(QWidget, Themed):
         self.paging.hide()
         self.updated.emit()
 
-    # ---- showing records -----------------------------------------------------------------------------------------------------------
+    # showing records 
     def _date_matches(self, iso: str | None, now: datetime) -> bool:
         moment = parse_utc(iso)
         if moment is None:
@@ -456,7 +450,7 @@ class TableSection(QWidget, Themed):
             return link_item(OPEN_TEXT, record.id, self.tokens)
         return Cell("Link off", MUTED, tip=NO_BASE_TEXT if self.link_base is None else LINK_UNAVAILABLE_TEXT)
 
-    # ---- the link ------------------------------------------------------------------------------------------------------------------
+    # the link 
     def _cell_clicked(self, row: int, column: int) -> None:
         if column == self.open_column:
             self.open_row(row)
@@ -470,7 +464,7 @@ class TableSection(QWidget, Themed):
         checked = validate_record_link(match.link, match.id, self.link_base, self.LINK_MODEL)
         return bool(self._opener(checked)) if checked is not None else False
 
-    # ---- paging --------------------------------------------------------------------------------------------------------------------
+    # paging 
     def _go(self, page: int) -> None:
         if not (1 <= page <= self.pages and page != self.page and self.connected) or self.loading:
             return

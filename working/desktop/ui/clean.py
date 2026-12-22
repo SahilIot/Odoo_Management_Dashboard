@@ -1,4 +1,3 @@
-"""The one shared table look used by every list on the dashboard. Colours come from the theme tokens only."""
 from __future__ import annotations
 
 from typing import Mapping

@@ -1,18 +1,9 @@
-"""Incoming QC NEM - Ready receipts with the dashboard-observed time in Ready.
-
-Lists every cached receipt of the operation type "Incoming QC NEM" that is Ready (state 'assigned') right now, longest observed Ready first,
-and flags those the dashboard has continuously observed in Ready for 48 hours or more. The Ready time comes ONLY from the dashboard's own
-tracking table (``picking_ready_tracking``, written after successful synchronisations); no Odoo date is used as a substitute. Read-only,
-cache only.
-"""
+# Incoming QC Nem - Ready Receipts.
 from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
-
 from app.auth.roles import Department
 from app.auth.scope import DepartmentScope, scoped_receipt_records
 from app.models.sync import SOURCE_TEST, OdooRecord
@@ -24,7 +15,6 @@ from app.sync.approved_fields import TRACKED_OPERATION_TYPE
 
 MIN_READY = timedelta(hours=48)          # "48 hours or more": exactly 48 hours qualifies
 MAX_PRODUCTS_SHOWN = 3
-
 
 @dataclass(frozen=True)
 class IncomingItem:
@@ -49,9 +39,7 @@ class IncomingPage:
     reached_total: int
     as_of: datetime | None
 
-
 def _products(session: Session, scope: DepartmentScope, ids: list[int]) -> dict[int, list[str]]:
-    """Product names per receipt from the cached stock.move rows (each name once, in move order)."""
     out: dict[int, list[str]] = {i: [] for i in ids}
     if not ids:
         return out
@@ -66,7 +54,6 @@ def _products(session: Session, scope: DepartmentScope, ids: list[int]) -> dict[
 
 
 def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int) -> IncomingPage:
-    """One page of the qualifying receipts. Fails closed (empty) without Purchase scope. Filtering and sorting happen in the database."""
     if not scope.allows(Department.PURCHASE):
         return IncomingPage((), 0, 0, None)
     now = rules.as_utc(now)

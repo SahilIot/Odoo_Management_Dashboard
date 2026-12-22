@@ -1,8 +1,4 @@
-"""The one table every detail page uses: column widths that always fit the window, row hover, status badges, two-line dates, small progress
-bars and link cells.
 
-A cell's ``text()`` is the exact value; how it is painted comes from the ``Cell`` it was made from. Colours come from the theme tokens.
-"""
 from __future__ import annotations
 
 import re
@@ -28,7 +24,7 @@ ELASTIC_WEIGHT, ELASTIC_SHRINK = 1.0, 0.65           # columns of running text g
 
 @dataclass(frozen=True)
 class Column:
-    """``minimum`` is the width (px) the column wants at least; the space left over is shared out by ``weight``. ``fixed`` never changes."""
+
     title: str
     weight: float = 1.0
     minimum: int = 80
@@ -37,7 +33,7 @@ class Column:
 
 @dataclass(frozen=True)
 class Cell:
-    """``state`` is a status or accent name from the theme; ``suffix`` and ``progress`` (0 to 1) are painted only."""
+
     text: str
     kind: str = TEXT
     state: str = "neutral"
@@ -55,8 +51,7 @@ class Cell:
 
 
 def column_widths(columns: Sequence[Column], available: int) -> list[int]:
-    """Widths that add up to ``available``: minimums first, the rest by weight. When space is short the running-text columns (weight 1 or
-    more) shrink first, then every column that is not fixed."""
+
     room = max(0, available - sum(c.minimum for c in columns if c.fixed))
     loose = [i for i, c in enumerate(columns) if not c.fixed]
     out = [float(c.minimum) for c in columns]
@@ -88,7 +83,7 @@ class RecordDelegate(QStyledItemDelegate):
     def sizeHint(self, _option, _index) -> QSize:  # noqa: N802
         return QSize(60, int(self._table.tokens["row_height"]))
 
-    # ---- helpers ---------------------------------------------------------------------------------------------------------------
+    # helpers 
     def _font(self, base: QFont, size: str = "font_body", weight: str = "weight_regular") -> QFont:
         t = self._table.tokens
         font = figures(base)
@@ -99,7 +94,6 @@ class RecordDelegate(QStyledItemDelegate):
 
     @staticmethod
     def _lines(text: str, metrics: QFontMetricsF, width: float) -> list[str]:
-        """At most two lines, broken after a space or a slash (so long references stay readable); the rest is cut with an ellipsis."""
         if metrics.horizontalAdvance(text) <= width:
             return [text]
         cut = 0
@@ -121,7 +115,7 @@ class RecordDelegate(QStyledItemDelegate):
             p.drawText(QPointF(box.left(), y + (height + metrics.ascent() - metrics.descent()) / 2), metrics.elidedText(text, Qt.ElideRight, box.width()))
             y += height
 
-    # ---- painting --------------------------------------------------------------------------------------------------------------
+    # painting 
     def paint(self, p: QPainter, option, index) -> None:
         t, row = self._table.tokens, index.row()
         ink = lambda key: QColor(str(t[key]))
@@ -257,7 +251,7 @@ class RecordTable(QTableWidget, Themed):
         if self.currentRow() >= 0:
             self.open_requested.emit(self.currentRow())
 
-    # ---- layout and hover --------------------------------------------------------------------------------------------------------
+    #  layout and hover 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         widths = column_widths(self.columns, self.viewport().width())

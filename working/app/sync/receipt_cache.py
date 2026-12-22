@@ -1,8 +1,4 @@
-"""Read-only access to the cached goods-receipt rows (stock.picking and stock.move).
 
-Every query goes through ``scoped_receipt_records`` (PURCHASE department, TEST source), so a scope
-without Purchase gets nothing. No Odoo call, no write. Rows are streamed in batches so a large cache never sits in memory twice.
-"""
 from __future__ import annotations
 
 from datetime import datetime
@@ -21,8 +17,7 @@ BATCH = 2000
 
 
 def stream_rows(session: Session, scope: DepartmentScope, model: str, limit: int, where: Sequence = ()) -> tuple[list[OdooRecord], bool]:
-    """Up to ``limit`` rows of one receipt model that match ``where`` (ordered by Odoo id) and whether MORE match. Fail closed without
-    Purchase. ``where`` only narrows the scoped query; it can never widen it."""
+ 
     if model not in (PICKING, MOVE) or not scope.allows(Department.PURCHASE):
         return [], False
     stmt = (scoped_receipt_records(scope).where(OdooRecord.model == model, *where).order_by(OdooRecord.odoo_id)
