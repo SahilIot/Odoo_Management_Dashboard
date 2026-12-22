@@ -17,6 +17,7 @@ from app.auth.roles import Department
 from app.auth.scope import DepartmentScope, scoped_receipt_records
 from app.models.sync import SOURCE_TEST, OdooRecord
 from app.models.tracking import READY_STATE, PickingReadyTracking
+from app.purchases import rules
 from app.purchases.receipts import MAX_NAME, _text
 from app.sync import receipt_cache
 from app.sync.approved_fields import TRACKED_OPERATION_TYPE
@@ -38,6 +39,7 @@ class IncomingItem:
     observed_seconds: int
     ready_origin: str
     reached_48h: bool
+    scheduled: datetime | None
 
 
 @dataclass(frozen=True)
@@ -93,5 +95,6 @@ def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, 
         items.append(IncomingItem(
             id=r.picking_id, number=_text(d.get("name")), origin=_text(d.get("origin")), supplier=_ref(d.get("partner_id")),
             purchase=_ref(d.get("purchase_id")), products=tuple(names[:MAX_PRODUCTS_SHOWN]), product_count=len(names),
-            ready_since=r.ready_since, observed_seconds=max(0, int((now - r.ready_since).total_seconds())), ready_origin=r.ready_origin or "", reached_48h=now - r.ready_since >= MIN_READY))
+            ready_since=r.ready_since, observed_seconds=max(0, int((now - r.ready_since).total_seconds())), ready_origin=r.ready_origin or "", reached_48h=now - r.ready_since >= MIN_READY,
+            scheduled=rules.parse_odoo_datetime(d.get("scheduled_date"))))
     return IncomingPage(tuple(items), total, reached, receipt_cache.receipt_as_of(session, scope))

@@ -8,9 +8,8 @@ from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QScrollArea, QStackedWid
 from desktop import navigation
 from desktop.api.client import ApiClient
 from desktop.api.models import CurrentUser
-from desktop.ui.inventory_page import InventoryPage
-from desktop.ui.purchase_analytics_page import PurchaseAnalyticsPage
-from desktop.ui.pages import DashboardPage, DepartmentsPage, PendingPage, UsersPage
+from desktop.ui.dashboard_cards import CardsDashboardPage
+from desktop.ui.pages import DashboardPage
 from desktop.ui.responsive import (WINDOW_DEFAULT_HEIGHT, WINDOW_DEFAULT_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH,
                                    rail_for_window_width)
 from desktop.ui.shell import HeaderBar, NavPanel, Sidebar
@@ -111,28 +110,13 @@ class MainWindow(QMainWindow):
         self.sidebar.viewport().update()
 
     # ---- pages -------------------------------------------------------------------------------------------------------------------------
-    def _build_purchase_page(self) -> QWidget:
-        return PurchaseAnalyticsPage(self.theme.tokens, self._api, self._runner)
-
     def _build_page(self, section: navigation.Section) -> QWidget:
-        if section.kind == navigation.KIND_DASHBOARD:
-            page = DashboardPage(self.user)
-            self._pad(page)
+        if navigation.sees_cards(self.user):
+            page = CardsDashboardPage(self.theme.tokens, self._api, self._runner)
+            page.session_expired.connect(self.session_expired.emit)
             return page
-        if section.kind == navigation.KIND_USERS:
-            page = UsersPage(self._api, self._runner)
-        elif section.kind == navigation.KIND_DEPARTMENTS:
-            page = DepartmentsPage(self._api, self._runner)
-        elif section.kind == navigation.KIND_DEPARTMENT and section.department == "PURCHASE":
-            page = self._build_purchase_page()
-        elif section.kind == navigation.KIND_INVENTORY:
-            page = InventoryPage(self.theme.tokens, self._api, self._runner)
-        else:
-            page = PendingPage(section.title)
-            self._pad(page)
-            return page
+        page = DashboardPage(self.user)
         self._pad(page)
-        page.session_expired.connect(self.session_expired.emit)
         return page
 
     @staticmethod

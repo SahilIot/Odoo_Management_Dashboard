@@ -32,6 +32,7 @@ class IncomingRow:
     observed_seconds: int
     ready_origin: str
     reached_48h: bool
+    scheduled_date: str | None
     link: str | None
 
 
@@ -65,6 +66,7 @@ def _row(data: Any, base: str | None) -> IncomingRow:
     return IncomingRow(id=record_id, number=_need(d, "number", str, optional=True), origin=_need(d, "origin", str, optional=True),
                        supplier=_name(d, "supplier"), purchase_order=_name(d, "purchase_order"), products=_products(d), product_count=count,
                        ready_since=_need(d, "ready_since", str), observed_seconds=seconds, ready_origin=origin, reached_48h=_need(d, "reached_48h", bool),
+                       scheduled_date=_need(d, "scheduled_date", str, optional=True),
                        link=validate_record_link(d.get("record_url"), record_id, base, RECEIPT_MODEL))
 
 

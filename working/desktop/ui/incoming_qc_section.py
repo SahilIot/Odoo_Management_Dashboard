@@ -19,7 +19,7 @@ from desktop.api.errors import ApiError, SessionExpired
 from desktop.api.incoming_models import ORIGIN_BASELINE
 from desktop.api.purchase_models import LINK_UNAVAILABLE_TEXT, RECEIPT_MODEL, validate_record_link
 from desktop.ui.clean import style_table
-from desktop.ui.nem_delays_section import DASH, IST, LINK_COLUMN_WIDTH, as_of_text, default_opener, link_item, order_id_at
+from desktop.ui.nem_delays_section import DASH, IST, LINK_COLUMN_WIDTH, as_of_text, default_opener, ist_date, link_item, order_id_at
 from desktop.ui.widgets import LoadingState, Themed
 from desktop.workers import TaskRunner
 
@@ -27,9 +27,10 @@ Tokens = Mapping[str, object]
 
 HEADING = "Incoming QC NEM — Ready receipts"
 PAGE_SIZE = 25
-HEADERS = ("Receipt", "Order / origin", "Supplier", "Products", "Ready observed since (dashboard)", "Observed in Ready", "48 hours", "Open in Odoo")
+HEADERS = ("Receipt", "Order / origin", "Supplier", "Products", "Scheduled date", "Ready since (observed)", "Observed in Ready", "48 hours",
+           "Open in Odoo")
 OPEN_COLUMN = len(HEADERS) - 1
-SINCE_COLUMN, DURATION_COLUMN, REACHED_COLUMN = 4, 5, 6
+SCHEDULED_COLUMN, SINCE_COLUMN, DURATION_COLUMN, REACHED_COLUMN = 4, 5, 6, 7
 REACHED_TEXT, NOT_YET_TEXT = "Reached", "Not yet"
 OPEN_TEXT = "Open in Odoo"
 BASELINE_MARK = " *"
@@ -131,7 +132,7 @@ class IncomingQcSection(QWidget, Themed):
         header = self.table.horizontalHeader()
         header.setStretchLastSection(False)
         for i in range(len(HEADERS) - 1):
-            header.setSectionResizeMode(i, QHeaderView.ResizeToContents if i == DURATION_COLUMN else QHeaderView.Stretch)
+            header.setSectionResizeMode(i, QHeaderView.ResizeToContents if i in (SINCE_COLUMN, DURATION_COLUMN, REACHED_COLUMN) else QHeaderView.Stretch)
         header.setSectionResizeMode(OPEN_COLUMN, QHeaderView.Fixed)
         self.table.setColumnWidth(OPEN_COLUMN, LINK_COLUMN_WIDTH)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -240,7 +241,7 @@ class IncomingQcSection(QWidget, Themed):
             baseline = o.ready_origin == ORIGIN_BASELINE
             since = ist_datetime(o.ready_since) + (BASELINE_MARK if baseline else "")
             cells = (o.number or "No number", o.purchase_order or o.origin or DASH, o.supplier or "No supplier",
-                     products_text(o.products, o.product_count), since, duration_text(o.observed_seconds),
+                     products_text(o.products, o.product_count), ist_date(o.scheduled_date), since, duration_text(o.observed_seconds),
                      REACHED_TEXT if o.reached_48h else NOT_YET_TEXT)
             for ci, text in enumerate(cells):
                 item = QTableWidgetItem(text)

@@ -48,6 +48,7 @@ class IncomingItem(BaseModel):
     observed_seconds: int
     ready_origin: str
     reached_48h: bool
+    scheduled_date: str | None
     record_url: str | None
 
 
@@ -79,7 +80,7 @@ def incoming_ready(request: Request, response: Response, page: int = Query(1, ge
     base = request.app.state.settings.web_link_base
     items = [IncomingItem(id=i.id, number=i.number, origin=i.origin, supplier=_ref(i.supplier), purchase_order=_ref(i.purchase),
                           products=list(i.products), product_count=i.product_count, ready_since=_iso(i.ready_since),
-                          observed_seconds=i.observed_seconds, ready_origin=i.ready_origin, reached_48h=i.reached_48h, record_url=build_receipt_url(base, i.id))
+                          observed_seconds=i.observed_seconds, ready_origin=i.ready_origin, reached_48h=i.reached_48h, scheduled_date=_iso(i.scheduled), record_url=build_receipt_url(base, i.id))
              for i in found.items]
     return IncomingPage(title="Incoming QC NEM - Ready receipts", min_hours=int(incoming_qc.MIN_READY.total_seconds() // 3600),
                         items=items, total=found.total, reached_total=found.reached_total, page=page, page_size=page_size, pages=-(-found.total // page_size),
