@@ -22,7 +22,7 @@ Set `ODOO_ENV` to exactly `test` or `production`. Nothing is guessed; if Odoo va
 
 | | test | production |
 |---|---|---|
-| Address | `http://192.168.1.4:8080` (the only allowed test address) | `ODOO_PROD_URL`, required, **https only** (not confirmed yet) |
+| Address |  (the only allowed test address) | `ODOO_PROD_URL`, required, **https only** (not confirmed yet) |
 | Variables | `ODOO_TEST_DB`, `ODOO_TEST_USERNAME`, `ODOO_TEST_PASSWORD` | `ODOO_PROD_DB`, `ODOO_PROD_USERNAME`, `ODOO_PROD_PASSWORD` |
 | TLS | none (plain HTTP, warning shown) | certificate and host name always verified, TLS 1.2 or newer |
 | Use | development and testing; dedicated test credentials only | production credentials only |
