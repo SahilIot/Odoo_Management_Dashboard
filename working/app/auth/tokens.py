@@ -1,4 +1,4 @@
-"""Short-lived JWT access tokens (HS256, signed with the existing dashboard JWT secret).
+"""JWT access tokens (HS256, signed with the existing dashboard JWT secret).
 
 Signature, algorithm, issuer, audience and required claims are validated by PyJWT with the algorithm
 pinned. Expiry and issue time are checked here against an injected clock, so behaviour is deterministic
@@ -16,8 +16,10 @@ import jwt
 ALGORITHM = "HS256"
 ISSUER = "odoo-dashboard"
 AUDIENCE = "odoo-dashboard-client"
-DEFAULT_TTL_SECONDS = 900          # 15 minutes
-MAX_TTL_SECONDS = 3600
+# A session is meant to last until the user presses Logout, so the lifetime is only a far-off backstop. Logout revokes the token at once,
+# and a deactivated account or changed role is still refused on the very next request.
+DEFAULT_TTL_SECONDS = 30 * 24 * 3600          # 30 days
+MAX_TTL_SECONDS = DEFAULT_TTL_SECONDS
 LEEWAY_SECONDS = 5
 MAX_TOKEN_LENGTH = 2048
 _SUBJECT_RE = re.compile(r"[0-9]{1,19}", re.ASCII)       # ASCII decimal digits only
@@ -43,7 +45,7 @@ def issue_token(secret: str, *, user_id: int, token_version: int, now: datetime,
     if not isinstance(secret, str) or len(secret.encode()) < 32:
         raise ValueError("A JWT secret of at least 32 bytes is required.")
     if not 0 < ttl_seconds <= MAX_TTL_SECONDS:
-        raise ValueError("The token lifetime must be between 1 second and 1 hour.")
+        raise ValueError("The token lifetime must be between 1 second and 30 days.")
     if now.tzinfo is None:
         raise ValueError("The clock must be timezone-aware.")
     issued = now.astimezone(timezone.utc).replace(microsecond=0)

@@ -12,7 +12,7 @@ from desktop.ui.theme_manager import ThemeManager
 from desktop.workers import TaskRunner
 
 LOGOUT_NOTICE = "You have been signed out."
-LOGOUT_OFFLINE_NOTICE = "Signed out on this computer. The backend could not be reached to revoke the session; it expires on its own within 15 minutes."
+LOGOUT_OFFLINE_NOTICE = "Signed out on this computer. The backend could not be reached to revoke the session; it expires on its own within 30 days."
 EXPIRED_NOTICE = "Your session has ended. Please sign in again."
 
 
@@ -31,7 +31,7 @@ class AppController(QObject):
         self.login_window.reset()
         self.login_window.show()
 
-    # ---- transitions ------------------------------------------------------------------------------------------------
+    # transitions 
     def _on_signed_in(self, user: CurrentUser) -> None:
         old = self.main_window
         window = MainWindow(user, self.api, self.runner, theme=self.theme)
@@ -83,7 +83,7 @@ class AppController(QObject):
         self.login_window.username.setFocus()
         self._drop_main_window()
 
-    # ---- shutdown ---------------------------------------------------------------------------------------------------
+    #  shutdown 
     def shutdown(self) -> None:
         """Best effort: revoke the session (short timeout), forget the token, stop background work."""
         try:
