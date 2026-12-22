@@ -39,8 +39,6 @@ for _p in (os.path.dirname(_HERE), _HERE):
 
 from sqlalchemy import select, text  # noqa: E402
 
-from app.auth.roles import Role  # noqa: E402
-from app.auth.scope import DepartmentScope  # noqa: E402
 from app.config import ConfigError  # noqa: E402
 from app.core.settings import ENV_DEVELOPMENT, load_dashboard_settings  # noqa: E402
 from app.db.session import make_engine, make_session_factory  # noqa: E402

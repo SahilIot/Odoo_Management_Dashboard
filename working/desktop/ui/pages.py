@@ -1,8 +1,6 @@
 """Content pages for the main window."""
 from __future__ import annotations
 
-from datetime import datetime
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
@@ -24,15 +22,6 @@ def plain_label(text: str = "", *, object_name: str = "", bold: bool = False) ->
         font.setPointSize(font.pointSize() + 3)
         label.setFont(font)
     return label
-
-
-def format_timestamp(value: str | None) -> str:
-    if not value:
-        return "never"
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
-    except ValueError:
-        return "unknown"
 
 
 class DashboardPage(QWidget):

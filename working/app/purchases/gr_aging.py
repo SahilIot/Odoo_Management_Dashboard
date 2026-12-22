@@ -1,25 +1,22 @@
 
 from __future__ import annotations
 
-import threading
-from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from fastapi import Request
 from sqlalchemy.orm import Session
 
-from app.auth.roles import Department
 from app.auth.scope import DepartmentScope
+from app.models.sync import OdooRecord
 from app.purchases import rules
+from app.purchases.list_cache import ReceiptList, ReceiptListCache, app_cache
 from app.purchases.receipts import _text
 from app.sync import receipt_cache
 from app.sync.approved_fields import GR_OPERATION_TYPE
 
 MIN_AGE = timedelta(hours=72)
 PENDING_STATES = ("draft", "waiting", "confirmed", "assigned")
-TTL = timedelta(seconds=60)
-MAX_ENTRIES = 4
 
 
 def is_gr_type(picking_type: tuple[int, str] | None) -> bool:
@@ -27,8 +24,7 @@ def is_gr_type(picking_type: tuple[int, str] | None) -> bool:
     return picking_type is not None and picking_type[1].rsplit(": ", 1)[-1].strip().casefold() == GR_OPERATION_TYPE.casefold()
 
 
-def utc(now: datetime) -> datetime:
-    return now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
+utc = rules.as_utc
 
 
 @dataclass(frozen=True)
@@ -61,13 +57,6 @@ def age_of(r: GrEntry, now: datetime) -> timedelta:
 
 
 @dataclass(frozen=True)
-class Candidates:
-    receipts: tuple
-    truncated: bool
-    as_of: datetime | None
-
-
-@dataclass(frozen=True)
 class GrPage:
     items: tuple
     total: int
@@ -75,56 +64,20 @@ class GrPage:
     as_of: datetime | None
 
 
-def load(session: Session, scope: DepartmentScope) -> Candidates:
-    rows, cut = receipt_cache.stream_rows(session, scope, receipt_cache.PICKING, receipt_cache.MAX_PICKINGS)
+def load(session: Session, scope: DepartmentScope) -> ReceiptList:
+    # The database drops rows that are not pending; ``to_gr`` below still decides.
+    rows, cut = receipt_cache.stream_rows(session, scope, receipt_cache.PICKING, receipt_cache.MAX_PICKINGS,
+                                          where=(OdooRecord.data["state"].as_string().in_(PENDING_STATES),))
     found = [g for g in (to_gr(r) for r in rows) if g is not None]
     found.sort(key=lambda r: (r.created, r.id))                                  # oldest first, then by id
-    return Candidates(tuple(found), cut, receipt_cache.receipt_as_of(session, scope))
+    return ReceiptList(tuple(found), cut, receipt_cache.receipt_as_of(session, scope))
 
 
-class GrCache:
-    def __init__(self) -> None:
-        self._entries: "OrderedDict[tuple, tuple]" = OrderedDict()
-        self._lock = threading.Lock()
-
-    def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
-
-    def get(self, session: Session, scope: DepartmentScope, now: datetime) -> Candidates:
-        if not scope.allows(Department.PURCHASE):                         # fail closed
-            return Candidates((), False, None)
-        now = utc(now)
-        key = tuple(sorted(d.value for d in scope.departments))
-        fingerprint = receipt_cache.receipt_fingerprint(session, scope)
-        with self._lock:
-            hit = self._entries.get(key)
-            if hit is not None and hit[0] == fingerprint and timedelta(0) <= now - hit[1] < TTL:
-                self._entries.move_to_end(key)
-                return hit[2]
-            result = load(session, scope)
-            self._entries[key] = (fingerprint, now, result)
-            self._entries.move_to_end(key)
-            while len(self._entries) > MAX_ENTRIES:
-                self._entries.popitem(last=False)
-            return result
+def get_gr_cache(request: Request) -> ReceiptListCache:
+    return app_cache(request, "purchase_gr_cache", load)
 
 
-_CREATE = threading.Lock()
-
-
-def get_gr_cache(request: Request) -> GrCache:
-    state = request.app.state
-    cache = getattr(state, "purchase_gr_cache", None)
-    if cache is None:
-        with _CREATE:
-            cache = getattr(state, "purchase_gr_cache", None)
-            if cache is None:
-                cache = state.purchase_gr_cache = GrCache()
-    return cache
-
-
-def listing(cache: GrCache, session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int) -> GrPage:
+def listing(cache: ReceiptListCache, session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int) -> GrPage:
     found = cache.get(session, scope, now)
     eligible = [r for r in found.receipts if age_of(r, now) >= MIN_AGE]
     start = (page - 1) * page_size

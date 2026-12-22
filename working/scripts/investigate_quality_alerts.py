@@ -29,6 +29,8 @@ METHODS = ("fields_get", "search_read")
 MAX_ROWS = 200
 SHOW_SERVER_ERROR = [False]
 PROBE_MODELS = ("quality.alert", "quality.alert.stage", "mail.message", "mail.tracking.value")
+# Field names/labels worth listing as candidates for a stage-entry time.
+KEYWORDS = re.compile(r"stage|transition|duration|track|state|status|date", re.I)
 
 
 class Reader(MetadataReader):
@@ -105,16 +107,6 @@ def field_summary(per_model: dict[str, dict[str, dict]]) -> dict[str, Any]:
             "has_duration_tracking": "duration_tracking" in pick,
             "message_fields_present": sorted(set(SEARCH_READ_FIELDS["mail.message"]) & set(per_model.get("mail.message", {}))),
             "tracking_fields_present": sorted(set(SEARCH_READ_FIELDS["mail.tracking.value"]) & set(per_model.get("mail.tracking.value", {})))}
-
-
-def rid(value: Any) -> int | None:
-    if isinstance(value, (list, tuple)) and value and isinstance(value[0], int):
-        return value[0]
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def label(value: Any) -> str | None:
-    return value[1][:80] if isinstance(value, (list, tuple)) and len(value) == 2 and isinstance(value[1], str) else None
 
 
 def usable(reader_fields: dict[str, dict], model: str) -> list[str]:

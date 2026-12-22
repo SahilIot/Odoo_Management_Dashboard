@@ -19,7 +19,7 @@ from sqlalchemy import func, select  # noqa: E402
 from app.models.tracking import PickingReadyTracking  # noqa: E402
 from app.db.session import make_engine, make_session_factory  # noqa: E402
 from app.purchases import nem_delays  # noqa: E402
-from app.sync.approved_fields import (QUALITY_MODELS, RECEIPT_APPROVED_FIELDS, RECEIPT_DOMAIN_FILTERS, RECEIPT_MODELS,  # noqa: E402
+from app.sync.approved_fields import (QUALITY_MODELS, RECEIPT_MODELS,  # noqa: E402
                                       SYNC_APPROVED_FIELDS, SYNC_DOMAIN_FILTERS)
 from app.sync.odoo_provider import OdooReadOnlyProvider  # noqa: E402
 from app.sync.provider import ProviderError  # noqa: E402

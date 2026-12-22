@@ -17,7 +17,7 @@ from PySide6.QtGui import QColor, QKeyEvent, QPainter
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
                                QWidget)
 
-from desktop.ui.icons import icon_pixmap
+from desktop.ui.icons import icon_pixmap, themed_icon
 from desktop.ui.theme import STATES, state_colors
 
 Tokens = Mapping[str, object]
@@ -220,11 +220,13 @@ class SegmentedControl(QFrame, Themed):
 
     changed = Signal(str)
 
-    def __init__(self, options: Sequence[tuple[str, str]], tokens: Tokens, current: str | None = None, parent: QWidget | None = None):
+    def __init__(self, options: Sequence[tuple[str, str]], tokens: Tokens, current: str | None = None, parent: QWidget | None = None,
+                 icons: Mapping[str, str] | None = None):
         if not options or len({k for k, _ in options}) != len(options):
             raise ValueError("options must be a non-empty list of unique (key, label) pairs")
         super().__init__(parent)
         self._init_theme(tokens)
+        self._icons = dict(icons or {})
         self.setObjectName("Segmented")
         self._keys = [k for k, _ in options]
         self._group = QButtonGroup(self)
@@ -242,6 +244,7 @@ class SegmentedControl(QFrame, Themed):
             b.setAccessibleName(text)
             b.setCursor(Qt.PointingHandCursor)
             b.installEventFilter(self)  # arrow keys on a focused button
+            b.toggled.connect(self._draw_icons)
             self._group.addButton(b)
             self._buttons[key] = b
             row.addWidget(b)
@@ -268,6 +271,11 @@ class SegmentedControl(QFrame, Themed):
             self.changed.emit(key)
         else:
             self._buttons[key].setChecked(True)
+
+    def _draw_icons(self, _checked: bool = False) -> None:
+        for key, name in self._icons.items():
+            if key in self._buttons:
+                self._buttons[key].setIcon(themed_icon(name, self.tokens, "accent" if self._buttons[key].isChecked() else "text_muted", 16))
 
     def _on_click(self, key: str) -> None:
         if key != self._current:
@@ -296,14 +304,15 @@ class SegmentedControl(QFrame, Themed):
 
     def _restyle(self) -> None:
         t = self.tokens
+        self._draw_icons()
         self.setStyleSheet(
-            f"QFrame#Segmented {{ background: {t['surface_alt']}; border: {t['border_width']}px solid {t['border_strong']}; "
+            f"QFrame#Segmented {{ background: {t['surface_alt']}; border: {t['border_width']}px solid {t['border_control']}; "
             f"border-radius: {t['radius_md']}px; }}"
             f"QFrame#Segmented QPushButton {{ background: transparent; color: {t['text_secondary']}; border: {t['border_width']}px solid transparent; "
             f"border-radius: {t['radius_sm']}px; padding: 0 {t['space_3']}px; font-size: {t['font_body']}pt; font-weight: {t['weight_medium']}; }}"
             f"QFrame#Segmented QPushButton:hover {{ background: {t['button_secondary_hover']}; }}"
             f"QFrame#Segmented QPushButton:checked {{ background: {t['accent_soft']}; color: {t['accent']}; "
-            f"border: {t['border_width']}px solid {t['accent']}; font-weight: {t['weight_semibold']}; }}"
+            f"font-weight: {t['weight_semibold']}; }}"
             f"QFrame#Segmented QPushButton:focus {{ border: {t['focus_width']}px solid {t['focus']}; }}"
             f"QFrame#Segmented QPushButton:disabled {{ color: {t['disabled_fg']}; background: transparent; }}")
 
@@ -379,7 +388,7 @@ class EmptyState(QFrame, Themed):
 
     def _restyle(self) -> None:
         t = self.tokens
-        self.setStyleSheet(f"QFrame#Empty {{ background: transparent; border: none; }}")
+        self.setStyleSheet("QFrame#Empty { background: transparent; border: none; }")
         self.title_label.setStyleSheet(_label_css(t, "text", "font_subtitle", "weight_semibold"))
         self.text_label.setStyleSheet(_label_css(t, "text_muted", "font_body"))
 

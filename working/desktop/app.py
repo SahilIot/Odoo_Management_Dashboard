@@ -12,6 +12,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m desktop", description="Odoo Management Dashboard desktop client")
     parser.add_argument("--backend-url", default=DEFAULT_BACKEND_URL,
                         help="loopback backend address only (default: %(default)s)")
+    parser.add_argument("--reduce-motion", action="store_true", help="switch every animation off")
     return parser.parse_args(argv)
 
 
@@ -26,10 +27,12 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from desktop.controller import AppController
+    from desktop.ui import motion
     from desktop.ui.theme_manager import ThemeManager
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Odoo Management Dashboard")
+    motion.reduce_motion(args.reduce_motion)
     theme = ThemeManager()                  # Light at every start; the choice is never stored
     theme.install(app)                      # Fusion style, palette and stylesheet
     controller = AppController(api, theme=theme)

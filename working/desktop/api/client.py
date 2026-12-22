@@ -9,7 +9,7 @@ import httpx
 from desktop.api import aging_models, gr_models, incoming_models, models, nem_models
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
-from desktop.config import DEFAULT_BACKEND_URL, BackendUrlError, is_loopback_host, validate_backend_url
+from desktop.config import DEFAULT_BACKEND_URL, is_loopback_host, validate_backend_url
 
 CONNECT_TIMEOUT = 3.0
 READ_TIMEOUT = 10.0

@@ -9,6 +9,7 @@ from __future__ import annotations
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
+from desktop.ui.fonts import load_fonts
 from desktop.ui.shell import shell_stylesheet
 from desktop.ui.theme import THEME_LIGHT, THEME_NAMES, build_palette, build_stylesheet, get_tokens
 
@@ -45,6 +46,7 @@ class ThemeManager(QObject):
         style = QStyleFactory.create(STYLE_NAME)
         if style is not None:
             app.setStyle(style)
+        load_fonts()
         self._app = app
         self._apply()
 

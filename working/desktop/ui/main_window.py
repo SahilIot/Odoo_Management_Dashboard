@@ -41,8 +41,13 @@ class MainWindow(QMainWindow):
         self.logout_button = self.header.logout_button
 
         self.sections = navigation.sections_for(user)
+        self.operations = navigation.operations_for(user)
         self.sidebar = Sidebar(lambda: self.theme.tokens)
-        self.nav_panel = NavPanel(self.sidebar, tokens)
+        self.operations_nav = Sidebar(lambda: self.theme.tokens, name="operations_nav", accessible_name="Operations") if self.operations else None
+        for operation in self.operations:
+            self.operations_nav.add_section(operation.title, operation.key)
+        self._collapsed = False                                  # the reader's own choice for this session; narrow windows collapse anyway
+        self.nav_panel = NavPanel(self.sidebar, tokens, operations=self.operations_nav)
         self.stack = QStackedWidget()
         self.pages: list[QWidget] = []
         for section in self.sections:
@@ -68,12 +73,18 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(container)
 
         # reading order for the keyboard: theme selector, Log out, navigation, then the page
+        nav = [n for n in (self.sidebar, self.operations_nav, self.nav_panel.collapse_button) if n is not None]
         buttons = [self.header.theme_selector._buttons[k] for k in self.header.theme_selector.keys]
-        chain = [*buttons, self.logout_button, self.sidebar]
+        chain = [*buttons, self.logout_button, *nav]
         for a, b in zip(chain, chain[1:]):
             QWidget.setTabOrder(a, b)
 
         self.sidebar.currentRowChanged.connect(self._show_page)
+        self.sidebar.chosen.connect(self._go_home)
+        self.nav_panel.collapse_clicked.connect(self._toggle_collapsed)
+        if self.operations_nav is not None:
+            self.operations_nav.currentRowChanged.connect(self._open_operation)
+            self.operations_nav.chosen.connect(self._open_operation)
         self.logout_button.clicked.connect(self.logout_requested.emit)
         self.header.theme_selector.changed.connect(self.theme.set_theme)
         self.theme.theme_changed.connect(self._on_theme_changed)
@@ -90,14 +101,25 @@ class MainWindow(QMainWindow):
             w, h = min(w, int(avail.width() * 0.95)), min(h, int(avail.height() * 0.95))
         return QSize(max(WINDOW_MIN_WIDTH, w), max(WINDOW_MIN_HEIGHT, h))
 
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self.focusWidget() is None or self.focusWidget() is self.header.theme_selector._buttons[self.header.theme_selector.keys[0]]:
+            self.stack.setFocusPolicy(Qt.ClickFocus)
+            self.stack.setFocus()                        # start in the page, not with a focus ring on the theme selector
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._update_rail()
 
     def _update_rail(self) -> None:
-        rail = rail_for_window_width(self.width())
-        if rail != self.sidebar.rail:
-            self.nav_panel.set_rail(rail)
+        narrow = rail_for_window_width(self.width())
+        self.nav_panel.collapse_button.setVisible(not narrow)    # a narrow window has no room for the full menu
+        if (narrow or self._collapsed) != self.sidebar.rail:
+            self.nav_panel.set_rail(narrow or self._collapsed)
+
+    def _toggle_collapsed(self) -> None:
+        self._collapsed = not self._collapsed
+        self.nav_panel.set_rail(self._collapsed, animated=True)
 
     @property
     def rail_mode(self) -> bool:
@@ -107,12 +129,16 @@ class MainWindow(QMainWindow):
     def _on_theme_changed(self, name: str) -> None:
         self.header.theme_selector.set_current(name)
         apply_theme_tree(self, self.theme.tokens)
-        self.sidebar.viewport().update()
+        for nav in (self.sidebar, self.operations_nav):
+            if nav is not None:
+                nav.viewport().update()
 
     # ---- pages -------------------------------------------------------------------------------------------------------------------------
     def _build_page(self, section: navigation.Section) -> QWidget:
         if navigation.sees_cards(self.user):
-            page = CardsDashboardPage(self.theme.tokens, self._api, self._runner)
+            page = CardsDashboardPage(self.theme.tokens, self._api, self._runner, username=self.user.username)
+            page.view_changed.connect(self._on_view_changed)
+            page.count_changed.connect(self._on_count_changed)
             page.session_expired.connect(self.session_expired.emit)
             return page
         page = DashboardPage(self.user)
@@ -131,6 +157,38 @@ class MainWindow(QMainWindow):
             page = self.pages[row]
             if hasattr(page, "ensure_loaded"):
                 page.ensure_loaded()
+
+    # ---- the four operations -------------------------------------------------------------------------------------------------------------
+    def _go_home(self, row: int) -> None:
+        page = self.pages[row] if 0 <= row < len(self.pages) else None
+        if isinstance(page, CardsDashboardPage) and page.current_view != "home":
+            page.show_home()
+
+    def _open_operation(self, row: int) -> None:
+        if 0 <= row < len(self.operations) and isinstance(self.pages[0], CardsDashboardPage) \
+                and self.pages[0].current_view != self.operations[row].key:
+            self.pages[0].open_detail(self.operations[row].key)
+
+    def _on_view_changed(self, key: str) -> None:
+        """Keep the sidebar and the header title in step with the page, however it was opened."""
+        row = next((i for i, o in enumerate(self.operations) if o.key == key), -1)
+        for nav, current in ((self.operations_nav, row), (self.sidebar, 0 if row < 0 else -1)):
+            nav.blockSignals(True)
+            if current < 0:
+                nav.clearSelection()
+                if nav is self.operations_nav:
+                    nav.setCurrentRow(-1)
+            else:
+                nav.setCurrentRow(current)
+                nav.item(current).setSelected(True)
+            nav.blockSignals(False)
+            nav.viewport().update()
+        self.header.set_title(self.sections[0].title if row < 0 else self.operations[row].title)
+
+    def _on_count_changed(self, key: str, count: object) -> None:
+        for i, operation in enumerate(self.operations):
+            if operation.key == key:
+                self.operations_nav.set_count(i, count)
 
     def section_titles(self) -> list[str]:
         return [s.title for s in self.sections]

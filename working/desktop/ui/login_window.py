@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPu
 from desktop.api.client import ApiClient
 from desktop.api.errors import ConnectionFailed, ServiceUnavailable
 from desktop.api.models import CurrentUser
-from desktop.ui.shell import BRAND_NAME, THEME_OPTIONS
+from desktop.ui.shell import BRAND_NAME, THEME_ICONS, THEME_OPTIONS, BrandMark
 from desktop.ui.theme_manager import ThemeManager
 from desktop.ui.widgets import Card, SegmentedControl, _IconLabel, apply_theme_tree
 from desktop.workers import TaskRunner
@@ -63,7 +63,7 @@ class LoginWindow(QWidget):
         self.setMinimumSize(420, 480)
         self.resize(480, 580)
 
-        self.brand_icon = _IconLabel("dashboard", "accent", 36, tokens)
+        self.brand_icon = BrandMark(tokens, 40)
         self.brand_name = QLabel(BRAND_NAME)
         self.brand_name.setObjectName("login_brand_name")
         self.brand_name.setTextFormat(Qt.PlainText)
@@ -134,7 +134,7 @@ class LoginWindow(QWidget):
         notice.addWidget(self.message, 1)
         self.card.body.addLayout(notice)
 
-        self.theme_selector = SegmentedControl(THEME_OPTIONS, tokens, self.theme.name)
+        self.theme_selector = SegmentedControl(THEME_OPTIONS, tokens, self.theme.name, icons=THEME_ICONS)
         self.theme_selector.setAccessibleName("Colour theme")
         selector_row = QHBoxLayout()
         selector_row.addStretch(1)

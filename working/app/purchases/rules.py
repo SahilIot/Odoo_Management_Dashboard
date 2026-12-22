@@ -7,7 +7,7 @@
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -16,9 +16,7 @@ GROUP_OTHER = "other"
 STATE_GROUP: dict[str, str] = {"draft": GROUP_DRAFT, "sent": GROUP_DRAFT, "to approve": GROUP_PENDING,
                                "purchase": GROUP_CONFIRMED, "done": GROUP_CONFIRMED, "cancel": GROUP_CANCELLED}
 CLOSED_STATES = frozenset({"done", "cancel"})
-KNOWN_STATES = tuple(STATE_GROUP)
 GROUPS = (GROUP_DRAFT, GROUP_PENDING, GROUP_CONFIRMED, GROUP_CANCELLED)
-FILTER_GROUPS = GROUPS + ("open", "closed")
 STATE_LABELS = {"draft": "RFQ", "sent": "RFQ Sent", "to approve": "To Approve", "purchase": "Purchase Order",
                 "done": "Locked", "cancel": "Cancelled"}
 MAX_NAME_LENGTH = 128
@@ -43,6 +41,11 @@ def relation_pair(value: Any) -> tuple[int, str] | None:
         if isinstance(rec_id, int) and not isinstance(rec_id, bool) and rec_id > 0 and isinstance(name, str):
             return rec_id, name[:MAX_NAME_LENGTH]
     return None
+
+
+def as_utc(now: datetime) -> datetime:
+    """A naive time is taken to be UTC; an aware one is converted."""
+    return now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
 
 
 def parse_odoo_datetime(value: Any) -> datetime | None:
@@ -72,7 +75,3 @@ def parse_amount(value: Any) -> Decimal | None:
 
 def valid_record_id(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= 2_147_483_647
-
-
-def to_date(value: datetime | None) -> date | None:
-    return value.date() if value else None

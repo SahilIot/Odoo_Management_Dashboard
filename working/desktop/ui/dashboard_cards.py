@@ -1,23 +1,33 @@
+"""The dashboard: a welcome header, the four operation cards with their live counts, the first record of each list, and the detail pages.
 
+Every number comes from the service. Each count request also returns the first record of its list (the service puts the longest waiting one
+first), which is what the panel under the cards shows, so the panel needs no request of its own. A failed count is a dash, never a zero.
+"""
 from __future__ import annotations
 
-from typing import Mapping
+from datetime import date
+from typing import Callable, Mapping
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from desktop.api.client import ApiClient
 from desktop.api.errors import ApiError, SessionExpired
-from desktop.ui import icons
+from desktop.api.purchase_models import validate_record_link
+from desktop.ui import motion
+from desktop.ui.components import CountLabel, CrossFade, IconTile, RefreshButton, mix
 from desktop.ui.detail_page import DetailPage
+from desktop.ui.formatting import long_date, parse_utc, stamp_ist
 from desktop.ui.gr_entries_section import GrEntriesSection
 from desktop.ui.incoming_qc_section import IncomingQcSection
 from desktop.ui.nem_delays_section import NemDelaysSection
+from desktop.ui.table_section import DASH, OPEN_TEXT, default_opener, duration_text
 from desktop.ui.responsive import CONTENT_MAX_WIDTH, PAGE_PADDING
+from desktop.ui.shell import ElidedLabel
 from desktop.ui.stage_aging_section import StageAgingSection
-from desktop.ui.widgets import Themed
+from desktop.ui.widgets import StatusChip, Themed, _IconLabel
 from desktop.workers import TaskRunner
 
 Tokens = Mapping[str, object]
@@ -26,107 +36,246 @@ HOME_TITLE = "Odoo Dashboard"
 NEM_TITLE = "PO Receipt NEM — Delayed Orders"
 READY_TITLE = "Incoming QC NEM — Ready Receipts"
 AGING_TITLE = "Incoming Quality Alert — Stage Aging"
-NEM_CAPTION = "Ready receipts with a Delay Count of 5 or more"
-READY_CAPTION = "Ready Incoming QC NEM receipts"
-AGING_CAPTION = "Alerts in their current stage for 3 days or more"
+NEM_CAPTION = "Delay Count of 5 or more"
+READY_CAPTION = "Receipts that are Ready now"
+AGING_CAPTION = "In the current stage for 3 days or more"
 GR_TITLE = "GR Entries — Pending 3+ Days"
-GR_CAPTION = "Open GR entries created 3 days or more ago"
+GR_CAPTION = "Created 3 days or more ago"
 VIEW_DETAILS = "View Details →"
 BACK_TEXT = "← Back to Dashboard"
 UNAVAILABLE = "—"
+CLEAR_TEXT = "All clear"
 FOUR_COLUMNS_FROM, TWO_COLUMNS_FROM = 1180, 600      # four cards in a row from this width, two per row from this one, otherwise one per row
+CARD_HEIGHT = 150
 
 
 class DashboardCard(QPushButton, Themed):
-    """One compact clickable card: icon, title, live count, caption and 'View Details →'. Hover and keyboard focus are visible."""
+    """One clickable card: icon, title, live count, urgency chip, caption and 'View Details →'. Hover and keyboard focus are visible."""
 
-    def __init__(self, tokens: Tokens, key: str, title: str, icon: str, state: str, caption: str, parent: QWidget | None = None):
+    def __init__(self, tokens: Tokens, key: str, title: str, icon: str, accent: str, caption: str, urgent: tuple[str, str],
+                 parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
-        self.key, self._icon, self._state = key, icon, state
+        self.key, self._accent, self._urgent = key, accent, urgent
         self.setObjectName(f"card_{key}")
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setMinimumHeight(128)
-        self.setMaximumHeight(150)
+        self.setFixedHeight(CARD_HEIGHT)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setAccessibleName(title)
         col = QVBoxLayout(self)
-        col.setContentsMargins(18, 14, 18, 12)
-        col.setSpacing(4)
+        col.setContentsMargins(16, 14, 16, 14)
+        col.setSpacing(0)
         top = QHBoxLayout()
-        top.setSpacing(10)
-        self.icon_label = QLabel()
-        self.icon_label.setFixedSize(32, 32)
+        top.setSpacing(12)
+        self.icon_label = IconTile(icon, accent, tokens)
         self.title_label = QLabel(title)
         self.title_label.setWordWrap(True)
-        top.addWidget(self.icon_label, 0, Qt.AlignTop)
+        top.addWidget(self.icon_label, 0, Qt.AlignVCenter)
         top.addWidget(self.title_label, 1, Qt.AlignVCenter)
         col.addLayout(top)
         col.addStretch(1)
         figures = QHBoxLayout()
-        figures.setSpacing(6)
-        self.count_label = QLabel(UNAVAILABLE)
-        self.total_caption = QLabel("Total")
+        figures.setSpacing(7)
+        self.count_label = CountLabel(tokens)
+        self.count_label.setText(UNAVAILABLE)
+        self.unit_label = QLabel("records")
+        self.unit_label.setContentsMargins(0, 0, 0, 5)
+        self.chip = StatusChip(urgent[1], urgent[0], tokens)
+        self.chip.hide()
         figures.addWidget(self.count_label, 0, Qt.AlignBottom)
-        figures.addWidget(self.total_caption, 0, Qt.AlignBottom)
+        figures.addWidget(self.unit_label, 0, Qt.AlignBottom)
         figures.addStretch(1)
+        figures.addWidget(self.chip, 0, Qt.AlignVCenter)
+        col.addLayout(figures)
+        col.addStretch(1)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(8)
         self.caption_label = QLabel(caption)
         self.caption_label.setWordWrap(True)
         self.action_label = QLabel(VIEW_DETAILS)
-        for label in (self.icon_label, self.title_label, self.total_caption, self.count_label, self.caption_label, self.action_label):
+        bottom.addWidget(self.caption_label, 1, Qt.AlignBottom)
+        bottom.addWidget(self.action_label, 0, Qt.AlignBottom)
+        col.addLayout(bottom)
+        for label in (self.icon_label, self.title_label, self.count_label, self.unit_label, self.caption_label, self.action_label):
             label.setTextFormat(Qt.PlainText)
             label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        col.addLayout(figures)
-        col.addWidget(self.caption_label)
-        col.addWidget(self.action_label)
+        self.chip.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.count: int | None = None
+        self._shadow = QGraphicsDropShadowEffect(self)
+        self.setGraphicsEffect(self._shadow)
+        self._lift = motion.Tween(self._lifted, int(tokens["motion_fast"]), parent=self)
         self._restyle()
 
-    def set_count(self, count: int | None, caption: str | None = None) -> None:
+    def set_loading(self) -> None:
+        self.count_label.set_loading(True)
+
+    def set_count(self, count: int | None, caption: str | None = None, urgent: bool | None = None) -> None:
+        """``urgent`` says whether the list needs attention; without it any record does."""
         self.count = count
-        self.count_label.setText(UNAVAILABLE if count is None else f"{count:,}")
+        self.count_label.set_value(count, UNAVAILABLE)
         if caption is not None:
             self.caption_label.setText(caption)
+        self.unit_label.setText("record" if count == 1 else "records")
         self.setAccessibleDescription("" if count is None else f"{count} records")
+        self.chip.setVisible(count is not None and (count == 0 or urgent is not False))
+        if count is not None:
+            self.chip.set_state(*(("normal", CLEAR_TEXT) if count == 0 else self._urgent))
+
+    # ---- hover, press and focus ----------------------------------------------------------------------------------------------------
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._lift.to(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self._lift.to(1.0 if self.hasFocus() else 0.0)
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        self._lift.to(1.0)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        self._lift.to(1.0 if self.underMouse() else 0.0)
+        super().focusOutEvent(event)
+
+    def _lifted(self, amount: float) -> None:
+        colour = QColor(str(self.tokens["shadow"]))
+        colour.setAlpha(round((26 + 26 * amount) * (3.2 if QColor(str(self.tokens["bg"])).lightness() < 128 else 1)))
+        self._shadow.setColor(colour)
+        self._shadow.setBlurRadius(14 + 16 * amount)
+        self._shadow.setOffset(0, 2 + 5 * amount)
+        self.icon_label.set_emphasis(amount)
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        t, amount = self.tokens, self._lift.value
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        radius = int(t["radius_lg"])
+        p.setPen(QPen(mix(t["border"], t[f"{self._accent}_border"], amount), 1))
+        p.setBrush(QColor(str(t["surface_alt" if self.isDown() else "surface"])))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+        if amount > 0:                                                         # 'View Details' becomes a tinted button while hovered or focused
+            tint = QColor(str(t["accent_soft"]))
+            tint.setAlphaF(amount)
+            p.setPen(Qt.NoPen)
+            p.setBrush(tint)
+            p.drawRoundedRect(QRectF(self.action_label.geometry()).adjusted(-8, -5, 8, 5), 8, 8)
+        if self.hasFocus() and (self.window().testAttribute(Qt.WA_KeyboardFocusChange) or not self.underMouse()):
+            p.setPen(QPen(QColor(str(t["focus"])), int(t["focus_width"])))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), radius, radius)
+        p.end()
 
     def _restyle(self) -> None:
         t = self.tokens
-        state, soft, border = self._state, f"{self._state}_soft", f"{self._state}_border"
-        name = f"QPushButton#{self.objectName()}"
-        self.setStyleSheet(
-            f"{name} {{ background: {t['surface']}; border: {t['border_width']}px solid {t['border']}; border-left: 4px solid {t[state]}; "
-            f"border-radius: {t['radius_lg']}px; text-align: left; }} "
-            f"{name}:hover {{ border: {t['border_width']}px solid {t[border]}; border-left: 4px solid {t[state]}; background: {t['surface_alt']}; }} "
-            f"{name}:focus {{ border: {t['focus_width']}px solid {t['focus']}; border-left: 4px solid {t[state]}; }}")
-        self.icon_label.setPixmap(icons.icon_pixmap(self._icon, str(t[state]), 20))
-        self.icon_label.setAlignment(Qt.AlignCenter)
-        self.icon_label.setStyleSheet(f"background: {t[soft]}; border-radius: {t['radius_md']}px;")
-        self.title_label.setStyleSheet(f"color: {t['text']}; font-size: {t['font_body']}pt; font-weight: {t['weight_semibold']}; background: transparent;")
-        self.total_caption.setStyleSheet(f"color: {t['text_muted']}; font-size: {t['font_caption']}pt; background: transparent;")
-        self.count_label.setStyleSheet(f"color: {t[state]}; font-size: {int(t['font_kpi']) + 5}pt; font-weight: {t['weight_semibold']}; background: transparent;")
-        self.caption_label.setStyleSheet(f"color: {t['text_secondary']}; font-size: {t['font_caption']}pt; background: transparent;")
-        self.action_label.setStyleSheet(f"color: {t['accent']}; font-size: {t['font_caption']}pt; font-weight: {t['weight_semibold']}; background: transparent;")
+        # painted by paintEvent; the rule only switches off the general button padding and minimum height, which would squeeze the card
+        self.setStyleSheet(f"QPushButton#{self.objectName()} {{ border: none; padding: 0; min-height: {CARD_HEIGHT}px; max-height: {CARD_HEIGHT}px; }}")
+        self.icon_label.set_tokens(t)
+        self.count_label.set_tokens(t)
+        css = lambda role, size, weight: (f"color: {t[role]}; font-size: {t[size]}pt; font-weight: {t[weight]}; background: transparent;")
+        self.title_label.setStyleSheet(css("text", "font_body", "weight_semibold"))
+        self.count_label.setStyleSheet(css("text", "font_count", "weight_bold"))
+        self.unit_label.setStyleSheet(css("text_muted", "font_caption", "weight_regular"))
+        self.caption_label.setStyleSheet(css("text_secondary", "font_caption", "weight_regular"))
+        self.action_label.setStyleSheet(css("accent", "font_caption", "weight_semibold"))
+        self._lifted(self._lift.value)
+
+
+class FirstRecordRow(QWidget, Themed):
+    """One line of the 'first in each list' panel."""
+
+    def __init__(self, tokens: Tokens, title: str, icon: str, accent: str, open_record: Callable[[], None], last: bool):
+        super().__init__()
+        self._init_theme(tokens)
+        self._last = last
+        self.setObjectName("first_record_row")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setMinimumHeight(56)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(18, 8, 14, 8)
+        row.setSpacing(14)
+        self.icon = _IconLabel(icon, accent, 20, tokens)
+        self.name = self._label(title)
+        self.reference = self._label(DASH)
+        self.supplier = self._label("")
+        self.measure = self._label("")
+        self.button = QPushButton(OPEN_TEXT)
+        self.button.setCursor(Qt.PointingHandCursor)
+        self.button.setAccessibleName(f"{OPEN_TEXT}: {title}")
+        self.button.setEnabled(False)
+        self.button.clicked.connect(lambda: open_record())       # without the button's own "checked" value
+        row.addWidget(self.icon, 0)
+        for label, share in ((self.name, 4), (self.reference, 4), (self.supplier, 5), (self.measure, 6)):
+            row.addWidget(label, share)
+        row.addWidget(self.button, 0)
+        self._restyle()
+
+    @staticmethod
+    def _label(text: str) -> ElidedLabel:
+        label = ElidedLabel(text)
+        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        return label
+
+    def show_record(self, reference: str, supplier: str, measure: str, can_open: bool) -> None:
+        self.reference.setText(reference)
+        self.supplier.setText(supplier)
+        self.measure.setText(measure)
+        self.button.setEnabled(can_open)
+
+    def _restyle(self) -> None:
+        t = self.tokens
+        line = "none" if self._last else f"{t['border_width']}px solid {t['divider']}"
+        self.setStyleSheet(f"QWidget#first_record_row {{ background: transparent; border: none; border-bottom: {line}; }}")
+        for label, role, weight in ((self.name, "text_secondary", "weight_regular"), (self.reference, "text", "weight_semibold"),
+                                    (self.supplier, "text_secondary", "weight_regular"), (self.measure, "text", "weight_medium")):
+            label.setStyleSheet(f"color: {t[role]}; font-size: {t['font_body']}pt; font-weight: {t[weight]}; background: transparent; border: none;")
 
 
 class CardsDashboardPage(QWidget, Themed):
-    """Stack: 0 = the four cards, 1 = a full-page detail view with a 'Back to Dashboard' button."""
+    """Stack: 0 = the home page with the four cards, 1 = a full-page detail view with a 'Back to Dashboard' button."""
 
     session_expired = Signal()
+    view_changed = Signal(str)                           # "home" or a card key
+    count_changed = Signal(str, object)                  # card key, count or None
 
-    def __init__(self, tokens: Tokens, api: ApiClient | None = None, runner: TaskRunner | None = None, parent: QWidget | None = None):
+    def __init__(self, tokens: Tokens, api: ApiClient | None = None, runner: TaskRunner | None = None, parent: QWidget | None = None,
+                 *, username: str = "", opener: Callable[[str], bool] = default_opener):
         super().__init__(parent)
         self._init_theme(tokens)
-        self._api, self._runner = api, runner
+        self._api, self._runner, self._opener = api, runner, opener
         self.setObjectName("cards_dashboard")
         self.loaded = False
         self._generation = 0
+        self._waiting = 0                                # count requests of the current round that have not answered yet
+        self._failures = 0
+        self._as_of: dict[str, str | None] = {}
+        self._first: dict[str, tuple] = {}               # card key -> (record, link base, record type)
         self.stack = QStackedWidget()
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.stack)
+        self._build_home(tokens, username)
+        self._build_details(tokens, api, runner)
+        self._clock = QTimer(self)                       # the date on screen stays right when the window is open overnight
+        self._clock.setInterval(60_000)
+        self._clock.timeout.connect(self._show_date)
+        self._clock.start()
+        self._show_date()
+        self._show_sync()
+        self._restyle()
 
-        # ---- home ----------------------------------------------------------------------------------------------------------------
+    # ---- home ----------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _plain(text: str, name: str, wrap: bool = False) -> QLabel:
+        label = QLabel(text)
+        label.setObjectName(name)
+        label.setTextFormat(Qt.PlainText)
+        label.setWordWrap(wrap)
+        return label
+
+    def _build_home(self, tokens: Tokens, username: str) -> None:
         self.home = QScrollArea()
         self.home.setObjectName("cards_home")
         self.home.setWidgetResizable(True)
@@ -135,7 +284,7 @@ class CardsDashboardPage(QWidget, Themed):
         canvas = QWidget()
         canvas.setObjectName("cards_canvas")
         wrap = QHBoxLayout(canvas)
-        wrap.setContentsMargins(PAGE_PADDING, 16, PAGE_PADDING, 24)
+        wrap.setContentsMargins(PAGE_PADDING, 22, PAGE_PADDING, 28)
         content = QWidget()
         content.setObjectName("cards_content")
         content.setMaximumWidth(CONTENT_MAX_WIDTH)
@@ -144,72 +293,115 @@ class CardsDashboardPage(QWidget, Themed):
         wrap.addStretch(1)
         col = QVBoxLayout(content)
         col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(16)
-        self.title_label = QLabel(HOME_TITLE)
-        self.title_label.setObjectName("page_title")
-        self.title_label.setTextFormat(Qt.PlainText)
-        self.note_label = QLabel("Live counts from the last synchronisation. Click a card to see every record.")
-        self.note_label.setTextFormat(Qt.PlainText)
-        self.note_label.setWordWrap(True)
-        self.refresh_button = QPushButton("Refresh")
-        self.refresh_button.setAccessibleName("Refresh dashboard counts")
-        self.refresh_button.clicked.connect(self.reload_counts)
+        col.setSpacing(22)
+
         head = QHBoxLayout()
-        head.addWidget(self.title_label, 1)
+        head.setSpacing(16)
+        words = QVBoxLayout()
+        words.setSpacing(3)
+        self.welcome_label = self._plain(f"Welcome back, {username}" if username else "Welcome back", "welcome")
+        self.title_label = self._plain(HOME_TITLE, "page_title")
+        self.note_label = self._plain("Counts from the last synchronisation. Click a card for its records.", "home_note", True)
+        for label in (self.welcome_label, self.title_label, self.note_label):
+            words.addWidget(label)
+        facts = QVBoxLayout()
+        facts.setSpacing(8)
+        facts.addStretch(1)
+        self.date_label, self.sync_label = self._plain("", "home_date"), self._plain("", "home_sync")
+        for icon, label in (("calendar", self.date_label), ("follow_up", self.sync_label)):
+            line = QHBoxLayout()
+            line.setSpacing(8)
+            line.addWidget(_IconLabel(icon, "text_muted", 16, tokens), 0)
+            line.addWidget(label, 1)
+            facts.addLayout(line)
+        facts.addStretch(1)
+        self.refresh_button = RefreshButton(tokens, "Refresh dashboard counts")
+        self.refresh_button.clicked.connect(self.reload_counts)
+        head.addLayout(words, 1)
+        head.addLayout(facts, 0)
+        head.addSpacing(8)
         head.addWidget(self.refresh_button, 0, Qt.AlignVCenter)
         col.addLayout(head)
-        col.addWidget(self.note_label)
+
         self.grid = QGridLayout()
-        self.grid.setSpacing(20)
-        self.nem_card = DashboardCard(tokens, "nem", NEM_TITLE, "purchase", "overdue", NEM_CAPTION)
-        self.ready_card = DashboardCard(tokens, "ready", READY_TITLE, "inventory", "warning", READY_CAPTION)
-        self.aging_card = DashboardCard(tokens, "aging", AGING_TITLE, "quality", "overdue", AGING_CAPTION)
-        self.gr_card = DashboardCard(tokens, "gr", GR_TITLE, "receipt", "normal", GR_CAPTION)
+        self.grid.setSpacing(18)
+        self.nem_card = DashboardCard(tokens, "nem", NEM_TITLE, "truck", "coral", NEM_CAPTION, ("overdue", "Delayed"))
+        self.ready_card = DashboardCard(tokens, "ready", READY_TITLE, "inventory", "amber", READY_CAPTION, ("warning", "Past 48 h"))
+        self.aging_card = DashboardCard(tokens, "aging", AGING_TITLE, "alert_shield", "rose", AGING_CAPTION, ("overdue", "Aging"))
+        self.gr_card = DashboardCard(tokens, "gr", GR_TITLE, "receipt", "emerald", GR_CAPTION, ("warning", "Pending"))
         self.cards = (self.nem_card, self.ready_card, self.aging_card, self.gr_card)
-        self.status = QLabel("")
-        self.status.setObjectName("cards_status")
-        self.status.setTextFormat(Qt.PlainText)
-        self.status.setWordWrap(True)
+        self.status = self._plain("", "cards_status", True)
         self.status.hide()
-        col.addLayout(self.grid)
         col.addWidget(self.status)
+        col.addLayout(self.grid)
+
+        self.first_panel = QFrame()
+        self.first_panel.setObjectName("first_records")
+        panel = QVBoxLayout(self.first_panel)
+        panel.setContentsMargins(1, 14, 1, 4)
+        panel.setSpacing(0)
+        titles = QVBoxLayout()
+        titles.setContentsMargins(18, 0, 18, 10)
+        titles.setSpacing(2)
+        self.first_title = self._plain("Look at these first", "first_title")
+        self.first_note = self._plain("The record at the top of each list: highest Delay Count, longest in Ready, longest in stage and oldest GR entry.",
+                                      "first_note", True)
+        titles.addWidget(self.first_title)
+        titles.addWidget(self.first_note)
+        panel.addLayout(titles)
+        self.first_rows: dict[str, FirstRecordRow] = {}
+        for i, (key, title, icon, accent) in enumerate((("nem", "Delayed orders", "truck", "coral"), ("ready", "Ready receipts", "inventory", "amber"),
+                                                        ("aging", "Stage aging", "alert_shield", "rose"), ("gr", "GR pending", "receipt", "emerald"))):
+            self.first_rows[key] = FirstRecordRow(tokens, title, icon, accent, lambda k=key: self.open_first(k), last=i == 3)
+            panel.addWidget(self.first_rows[key])
+        col.addWidget(self.first_panel)
         col.addStretch(1)
         self.home.setWidget(canvas)
         self.stack.addWidget(self.home)
         self._columns: int | None = None
         self._layout_cards(4)
 
-        # ---- detail ----------------------------------------------------------------------------------------------------------------
+    # ---- details ---------------------------------------------------------------------------------------------------------------------
+    def _build_details(self, tokens: Tokens, api: ApiClient | None, runner: TaskRunner | None) -> None:
         self.detail_host = QWidget()
+        self.detail_host.setObjectName("detail_host")
         host = QVBoxLayout(self.detail_host)
-        host.setContentsMargins(PAGE_PADDING, 12, PAGE_PADDING, 0)
-        host.setSpacing(4)
+        host.setContentsMargins(0, 12, 0, 0)
+        host.setSpacing(6)
         self.back_button = QPushButton(BACK_TEXT)
         self.back_button.setObjectName("back_button")
         self.back_button.setAccessibleName("Back to Dashboard")
+        self.back_button.setCursor(Qt.PointingHandCursor)
         self.back_button.clicked.connect(self.show_home)
+        self.trail = self._plain("", "breadcrumb")
         row = QHBoxLayout()
-        row.addWidget(self.back_button, 0, Qt.AlignLeft)
-        row.addStretch(1)
-        host.addLayout(row)
+        row.setSpacing(10)
+        row.addWidget(self.back_button, 0)
+        row.addWidget(self.trail, 1)
+        trail_bar = QWidget()
+        trail_bar.setMaximumWidth(CONTENT_MAX_WIDTH + 2 * PAGE_PADDING)
+        row.setContentsMargins(PAGE_PADDING - 8, 0, PAGE_PADDING, 0)
+        trail_bar.setLayout(row)
+        centred = QHBoxLayout()
+        centred.addStretch(1)
+        centred.addWidget(trail_bar, 100)
+        centred.addStretch(1)
+        host.addLayout(centred)
         self.detail_stack = QStackedWidget()
         host.addWidget(self.detail_stack, 1)
         self.stack.addWidget(self.detail_host)
-        self.nem_detail = DetailPage(tokens, NEM_TITLE, NemDelaysSection(tokens, api, runner))
-        self.ready_detail = DetailPage(tokens, READY_TITLE, IncomingQcSection(tokens, api, runner))
-        self.aging_detail = DetailPage(tokens, AGING_TITLE, StageAgingSection(tokens, api, runner))
-        self.gr_detail = DetailPage(tokens, GR_TITLE, GrEntriesSection(tokens, api, runner))
+        self.nem_detail = DetailPage(tokens, NEM_TITLE, NemDelaysSection(tokens, api, runner), icon="truck", accent="coral")
+        self.ready_detail = DetailPage(tokens, READY_TITLE, IncomingQcSection(tokens, api, runner), icon="inventory", accent="amber")
+        self.aging_detail = DetailPage(tokens, AGING_TITLE, StageAgingSection(tokens, api, runner), icon="alert_shield", accent="rose")
+        self.gr_detail = DetailPage(tokens, GR_TITLE, GrEntriesSection(tokens, api, runner), icon="receipt", accent="emerald")
         self.details = {"nem": self.nem_detail, "ready": self.ready_detail, "aging": self.aging_detail, "gr": self.gr_detail}
         for page in self.details.values():
             self.detail_stack.addWidget(page)
             page.session_expired.connect(self.session_expired)
-        self.nem_card.clicked.connect(lambda: self.open_detail("nem"))
-        self.ready_card.clicked.connect(lambda: self.open_detail("ready"))
-        self.aging_card.clicked.connect(lambda: self.open_detail("aging"))
-        self.gr_card.clicked.connect(lambda: self.open_detail("gr"))
-        self._restyle()
+        for card in self.cards:
+            card.clicked.connect(lambda _=False, key=card.key: self.open_detail(key))
 
-    # ---- layout ------------------------------------------------------------------------------------------------------------------
+    # ---- layout --------------------------------------------------------------------------------------------------------------------
     def _layout_cards(self, columns: int) -> None:
         if columns == self._columns:
             return
@@ -235,15 +427,32 @@ class CardsDashboardPage(QWidget, Themed):
 
     def open_detail(self, key: str) -> None:
         page = self.details[key]
+        fade = CrossFade.over(self.stack) if self.current_view != key else None
         self.detail_stack.setCurrentWidget(page)
+        self.trail.setText(f"Dashboard   ›   {page.title_label.text()}")
         self.stack.setCurrentIndex(1)
+        if fade is not None:
+            fade.begin()
         page.ensure_loaded()
+        self.view_changed.emit(key)
 
     def show_home(self) -> None:
+        fade = CrossFade.over(self.stack) if self.current_view != "home" else None
         self.stack.setCurrentIndex(0)
+        if fade is not None:
+            fade.begin()
+        self.view_changed.emit("home")
         self.reload_counts()
 
-    # ---- live counts -----------------------------------------------------------------------------------------------------------------
+    def open_first(self, key: str) -> bool:
+        """Open the record shown in the panel in the source system, after re-checking its link against its own record id."""
+        if key not in self._first:
+            return False
+        record, base, model = self._first[key]
+        checked = validate_record_link(record.link, record.id, base, model)
+        return bool(self._opener(checked)) if checked is not None else False
+
+    # ---- live counts ---------------------------------------------------------------------------------------------------------------
     @property
     def connected(self) -> bool:
         return self._api is not None and self._runner is not None
@@ -254,6 +463,8 @@ class CardsDashboardPage(QWidget, Themed):
 
     def invalidate(self) -> None:
         self._generation += 1
+        self._clock.stop()
+        self.refresh_button.finish(ok=False)
         for page in self.details.values():
             page.invalidate()
 
@@ -264,31 +475,51 @@ class CardsDashboardPage(QWidget, Themed):
         generation = self._generation
         self.loaded = True
         self.status.hide()
-        self._failures = 0
-        self._runner.submit(lambda: self._api.list_nem_delays(page=1, page_size=1),
-                            lambda d: self._nem_ok(generation, d), lambda e: self._failed(generation, self.nem_card, e))
-        self._runner.submit(lambda: self._api.list_incoming_qc_ready(page=1, page_size=1),
-                            lambda d: self._ready_ok(generation, d), lambda e: self._failed(generation, self.ready_card, e))
-        self._runner.submit(lambda: self._api.list_incoming_qc_aging(page=1, page_size=1),
-                            lambda d: self._aging_ok(generation, d), lambda e: self._failed(generation, self.aging_card, e))
-        self._runner.submit(lambda: self._api.list_gr_pending(page=1, page_size=1),
-                            lambda d: self._gr_ok(generation, d), lambda e: self._failed(generation, self.gr_card, e))
+        self._failures, self._waiting = 0, len(self.cards)
+        self.refresh_button.begin()
+        self._show_date()
+        for card in self.cards:
+            card.set_loading()
+        for card, fetch in ((self.nem_card, self._api.list_nem_delays), (self.ready_card, self._api.list_incoming_qc_ready),
+                            (self.aging_card, self._api.list_incoming_qc_aging), (self.gr_card, self._api.list_gr_pending)):
+            self._runner.submit(lambda fetch=fetch: fetch(page=1, page_size=1),
+                                lambda data, card=card: self._counted(generation, card, data),
+                                lambda exc, card=card: self._failed(generation, card, exc))
 
-    def _nem_ok(self, generation: int, data) -> None:
-        if generation == self._generation:
-            self.nem_card.set_count(data.total)
+    def _counted(self, generation: int, card: DashboardCard, data) -> None:
+        if generation != self._generation:
+            return
+        if card is self.ready_card:
+            card.set_count(data.total, f"{data.reached_total:,} at 48 hours or more (observed)", urgent=data.reached_total > 0)
+        else:
+            card.set_count(data.total)
+        self._arrived(card, data)
 
-    def _ready_ok(self, generation: int, data) -> None:
-        if generation == self._generation:
-            self.ready_card.set_count(data.total, f"{data.reached_total:,} at 48 hours or more (observed)")
+    @staticmethod
+    def _describe(key: str, record) -> tuple[str | None, str]:
+        """(reference, how long or how often) of the first record of one list."""
+        if key == "nem":
+            return record.number, f"Delay Count {record.delay_count:,}"
+        if key == "ready":
+            return record.number, f"{duration_text(record.observed_seconds)} in Ready (observed)"
+        if key == "aging":
+            return record.alert, f"{duration_text(record.seconds_in_stage)} in {record.stage}"
+        return record.number, f"{record.days_pending:,} day{'' if record.days_pending == 1 else 's'} pending"
 
-    def _gr_ok(self, generation: int, data) -> None:
-        if generation == self._generation:
-            self.gr_card.set_count(data.total)
-
-    def _aging_ok(self, generation: int, data) -> None:
-        if generation == self._generation:
-            self.aging_card.set_count(data.total)
+    def _arrived(self, card: DashboardCard, data) -> None:
+        """What every successful count has in common: sidebar count, synchronisation time and the first record of the list."""
+        self._as_of[card.key] = data.as_of
+        self.count_changed.emit(card.key, card.count)
+        row = self.first_rows[card.key]
+        if data.items:
+            first = data.items[0]
+            reference, measure = self._describe(card.key, first)
+            self._first[card.key] = (first, data.link.base, self.details[card.key].section.LINK_MODEL)
+            row.show_record(reference or "No number", first.supplier or "No supplier", measure, first.link is not None)
+        else:
+            self._first.pop(card.key, None)
+            row.show_record("Nothing waiting", "", "", False)
+        self._answered()
 
     def _failed(self, generation: int, card: DashboardCard, exc: BaseException) -> None:
         if generation != self._generation:
@@ -296,15 +527,56 @@ class CardsDashboardPage(QWidget, Themed):
         if isinstance(exc, SessionExpired):
             self.session_expired.emit()
             return
+        self._failures += 1
+        self._as_of.pop(card.key, None)
+        self._first.pop(card.key, None)
+        self.first_rows[card.key].show_record("Not available", "", "", False)
         card.set_count(None)
+        self.count_changed.emit(card.key, None)
         self.status.setText("Error: " + (exc.message if isinstance(exc, ApiError) else "Something went wrong.")
                             + " The affected card shows a dash. Use Refresh to try again.")
         self.status.show()
+        self._answered()
+
+    def _answered(self) -> None:
+        self._waiting -= 1
+        self._show_sync()
+        if self._waiting <= 0:
+            self.refresh_button.finish(ok=self._failures == 0)
+
+    # ---- date and synchronisation ----------------------------------------------------------------------------------------------------
+    def _show_date(self) -> None:
+        self.date_label.setText(long_date(date.today()))
+
+    def _show_sync(self) -> None:
+        """The OLDEST of the four synchronisation times, so the page never looks fresher than its oldest number."""
+        known = {card: self._as_of[card.key] for card in self.cards if card.key in self._as_of}
+        times = [t for t in known.values() if parse_utc(t) is not None]
+        if not known:
+            self.sync_label.setText("Last synchronised: not known yet")
+        elif len(times) < len(known):
+            self.sync_label.setText("Not fully synchronised yet")
+        else:
+            self.sync_label.setText(f"Last synchronised {stamp_ist(min(times))}")
+        self.sync_label.setToolTip("\n".join(f"{card.title_label.text()}: {stamp_ist(t) or 'never'}" for card, t in known.items()))
 
     def _restyle(self) -> None:
         t = self.tokens
         self.home.setStyleSheet(f"QScrollArea#cards_home {{ background: {t['bg']}; border: none; }} "
-                                f"QWidget#cards_canvas, QWidget#cards_content {{ background: {t['bg']}; }}")
-        self.detail_host.setStyleSheet(f"QWidget {{ background: {t['bg']}; }}")
-        self.note_label.setStyleSheet(f"color: {t['text_secondary']}; font-size: {t['font_body']}pt; background: transparent;")
-        self.status.setStyleSheet(f"color: {t['overdue']}; font-size: {t['font_body']}pt; background: transparent;")
+                                f"QWidget#cards_canvas, QWidget#cards_content {{ background: {t['bg']}; }} "
+                                f"QFrame#first_records {{ background: {t['surface']}; border: {t['border_width']}px solid {t['border']}; "
+                                f"border-radius: {t['radius_lg']}px; }}")
+        self.detail_host.setStyleSheet(
+            f"QWidget#detail_host {{ background: {t['bg']}; }} "
+            f"QPushButton#back_button {{ background: transparent; color: {t['accent']}; border: {t['border_width']}px solid transparent; padding: 0 {t['space_2']}px; }} "
+            f"QPushButton#back_button:hover {{ background: {t['accent_soft']}; }} "
+            f"QPushButton#back_button:focus {{ border: {t['focus_width']}px solid {t['focus']}; }}")
+        css = lambda role, size, weight="weight_regular": f"color: {t[role]}; font-size: {t[size]}pt; font-weight: {t[weight]}; background: transparent;"
+        self.welcome_label.setStyleSheet(css("text_secondary", "font_body", "weight_medium"))
+        self.first_title.setStyleSheet(css("text", "font_subtitle", "weight_semibold"))
+        for label in (self.note_label, self.first_note, self.trail):
+            label.setStyleSheet(css("text_muted", "font_body" if label is self.note_label else "font_caption"))
+        for label in (self.date_label, self.sync_label):
+            label.setStyleSheet(css("text_secondary", "font_body"))
+        self.status.setStyleSheet(f"color: {t['overdue']}; background: {t['overdue_soft']}; border: {t['border_width']}px solid {t['overdue_border']}; "
+                                  f"border-radius: {t['radius_md']}px; padding: 8px 12px; font-size: {t['font_body']}pt;")

@@ -176,6 +176,30 @@ def _departments(p):
         _filled_dot(p, 7.5, y, 0.8); _filled_dot(p, 11.5, y, 0.8)
 
 
+def _truck(p):
+    _polyline(p, 14, 16.5, 9.4, 16.5); _polyline(p, 5, 16.5, 2.8, 16.5, 2.8, 5.8, 14, 5.8, 14, 16.5)
+    _polyline(p, 14, 9.3, 18, 9.3, 21.2, 12.8, 21.2, 16.5, 19.6, 16.5); _circle(p, 7.2, 17, 2.1); _circle(p, 17.3, 17, 2.1)
+
+
+def _alert_shield(p):
+    path = QPainterPath(); path.moveTo(12, 3.2); path.lineTo(19.5, 6); path.lineTo(19.5, 11.5)
+    path.cubicTo(19.5, 16.3, 16.3, 19.4, 12, 20.9); path.cubicTo(7.7, 19.4, 4.5, 16.3, 4.5, 11.5); path.lineTo(4.5, 6); path.closeSubpath(); p.drawPath(path)
+    _line(p, 12, 8.2, 12, 12.4); _filled_dot(p, 12, 15.6)
+
+
+def _external(p):
+    _polyline(p, 13.5, 4.5, 19.5, 4.5, 19.5, 10.5); _line(p, 19.5, 4.5, 11.5, 12.5)
+    _polyline(p, 10, 5.5, 4.5, 5.5, 4.5, 19.5, 18.5, 19.5, 18.5, 14)
+
+
+def _logout(p):
+    _polyline(p, 10, 4, 4.5, 4, 4.5, 20, 10, 20); _line(p, 9.5, 12, 20, 12); _polyline(p, 16, 8, 20, 12, 16, 16)
+
+
+def _panel(p):
+    _rr(p, 3.5, 4.5, 17, 15, 2.5); _line(p, 9.5, 4.5, 9.5, 19.5)
+
+
 _DRAWERS: dict[str, Callable[[QPainter], None]] = {
     "dashboard": _dashboard, "purchase": _purchase, "supplier": _supplier, "follow_up": _follow_up, "search": _search,
     "refresh": _refresh, "calendar": _calendar, "warning": _warning, "success": _success, "info": _info, "filter": _filter,
@@ -183,6 +207,7 @@ _DRAWERS: dict[str, Callable[[QPainter], None]] = {
     "chevron_down": _chevron_down, "chevron_up": _chevron_up, "check": _check, "close": _close, "sun": _sun, "moon": _moon,
     "system": _system, "project": _project, "maintenance": _maintenance, "quality": _quality, "helpdesk": _helpdesk,
     "users": _users, "departments": _departments, "inventory": _inventory, "receipt": _receipt,
+    "truck": _truck, "alert_shield": _alert_shield, "external": _external, "logout": _logout, "panel": _panel,
 }
 ICON_NAMES: tuple[str, ...] = tuple(_DRAWERS)
 
