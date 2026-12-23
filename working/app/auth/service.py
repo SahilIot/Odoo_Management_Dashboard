@@ -120,7 +120,7 @@ def authenticate(session: Session, *, username: object, password: object, secret
     if passwords.needs_rehash(user.password_hash):
         user.password_hash = passwords.hash_password(pw)
     purge_expired_revocations(session, now)
-    audit.record(session, audit.event_login_success, "success", now=now, actor_user_id=user.id)
+    audit.record(session, audit.EVENT_LOGIN_SUCCESS, "success", now=now, actor_user_id=user.id)
     token, _claims = tokens.issue_token(secret, user_id=user.id, token_version=user.token_version, now=now,
                                         ttl_seconds=ttl_seconds)
     session.commit()

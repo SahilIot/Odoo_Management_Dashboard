@@ -1,4 +1,40 @@
+"""Verify the field definitions of ONE Odoo model, purchase.order, over HTTPS. Metadata only.
 
+    python3 -B scripts/verify_purchase_metadata.py                        (dry run: shows the plan, sends nothing)
+    python3 -B scripts/verify_purchase_metadata.py --execute --json-out REPORT.json
+
+Nothing is sent unless --execute is given. This script has NOT been run against any server.
+
+What it sends (see plan_lines(); that text is also what the dry run prints):
+  1. common.version()                                - the keyless preflight. No credentials are sent.
+  2. common.authenticate(database, login, API key)   - required by the transport; Odoo may log a login entry.
+  3. fields_get on purchase.order, asking for exactly these attributes:
+     string, type, readonly, required, relation, selection, store, searchable, sortable.
+The preflight runs BEFORE the API key is requested. It proves that the HTTPS address answers and that its
+certificate chain and host name verify, using the same verifying TLS context as the transport
+(app.sync.rpc_transport.build_tls_context: certificate required, host name checked, TLS 1.2 or newer). If it
+fails, the run stops: no key is requested, no report file is created and nothing else is sent.
+It reads no records, counts nothing, searches nothing and checks no create/write/delete permission.
+
+Transport and credentials:
+  * The credentialed calls use only app.sync.rpc_transport.OdooXmlRpcTransport. It refuses any address that is not https://,
+    verifies the certificate chain and the host name, and allows only fields_get / search_read on the five
+    approved models. This script can only ever ask for fields_get on purchase.order.
+  * The old verification script and the old connector are not used, and the plain-HTTP test address is
+    refused because the scheme must be https.
+  * The server address, database name, login and API key are typed at prompts (the key with hidden input).
+    Nothing is read from files, environment variables or arguments. The key is never printed, logged, stored
+    or put in a report or an error message; error messages are fixed text.
+  * This script cannot tell a test server from a production server. You confirm that the address is the TEST
+    server by typing TEST. Use a dedicated test account.
+
+Report file (--json-out): created with exclusive creation (an existing file or link is never overwritten or
+followed), owner-only permissions (0600). It holds field metadata and the host name only: no key, no login,
+no database name.
+
+Exit codes: 0 all requested attributes obtained, 1 stopped or failed, 2 usage error,
+3 finished but some requested attributes were unavailable.
+"""
 from __future__ import annotations
 
 import argparse
@@ -61,7 +97,7 @@ class ReportError(Exception):
     """Fixed-text problem with the report file."""
 
 
-# address 
+# ---- address ------------------------------------------------------------------------------------------
 def parse_https_base_url(text: str) -> tuple[str | None, str | None]:
     """Return (canonical https base address, None) or (None, fixed message). Never raises, never echoes the input."""
     text = text.strip()
@@ -84,8 +120,9 @@ def parse_https_base_url(text: str) -> tuple[str | None, str | None]:
     return f"https://{shown}" + (f":{parts.port}" if parts.port is not None else ""), None
 
 
-#  keyless preflight 
+# ---- keyless preflight ----------------------------------------------------------------------------------
 class _VerifyingTransport(xmlrpc.client.SafeTransport):
+    """HTTPS transport with the project's verifying TLS context and a time limit. Nothing else."""
 
     def __init__(self, timeout: float):
         super().__init__(context=build_tls_context())
@@ -116,7 +153,10 @@ def _clean_version(raw: Any) -> dict[str, Any]:
 
 
 def version_preflight(base_url: str, timeout: float = DEFAULT_TIMEOUT) -> dict[str, Any]:
+    """Keyless common.version() over verified HTTPS. Takes no credentials: none exist in this function.
 
+    Raises ProviderError with fixed text only. The server's own text is never copied into a message.
+    """
     try:
         require_secure_transport(base_url)
     except InsecureTransportError:
@@ -143,8 +183,9 @@ def version_preflight(base_url: str, timeout: float = DEFAULT_TIMEOUT) -> dict[s
         raise ProviderError("connection_failed", "The Odoo server could not be reached.") from None
 
 
-#  report file 
+# ---- report file ----------------------------------------------------------------------------------------
 def check_report_destination(path_text: str) -> str:
+    """Return the destination path if a new file could be created there. Creates nothing. Raises ReportError."""
     if not isinstance(path_text, str) or not path_text.strip() or "\x00" in path_text:
         raise ReportError("The report path is empty or invalid.")
     dest = os.path.abspath(os.path.expanduser(path_text))
@@ -161,6 +202,7 @@ def check_report_destination(path_text: str) -> str:
 
 
 class PendingReport:
+    """Creates the file exclusively BEFORE any key is requested, fills it on success, removes it on failure."""
 
     def __init__(self, path_text: str):
         self._dest = check_report_destination(path_text)
@@ -216,9 +258,9 @@ class PendingReport:
             pass
 
 
-#  analysis (pure functions) 
+# ---- analysis (pure functions) ----------------------------------------------------------------------------
 def clean_field(spec: Any) -> dict[str, Any]:
-   
+    """Keep only requested attributes that arrived with a well-formed value. Anything else counts as unavailable."""
     out: dict[str, Any] = {}
     if not isinstance(spec, dict):
         return out
@@ -247,7 +289,12 @@ def _applicable(attr: str, field: dict[str, Any]) -> bool:
 
 
 def attribute_coverage(fields: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """For each requested attribute: how many fields it applies to, how many returned it, and a plain status.
 
+    "relation" applies to relational fields only and "selection" to selection fields only; every other
+    attribute applies to every field. A field whose "type" was not returned counts as unavailable for
+    "relation" and "selection" because their applicability cannot be decided.
+    """
     coverage: dict[str, dict[str, Any]] = {}
     for attr in FIELD_ATTRIBUTES:
         applicable = returned = 0
@@ -334,7 +381,7 @@ def exit_code_for(result: dict) -> int:
     return EXIT_PARTIAL if result["attributes_unavailable"] else EXIT_OK
 
 
-#  text 
+# ---- text ----------------------------------------------------------------------------------------------
 def plan_lines(host: str | None = None) -> list[str]:
     return [
         f"Server       : {host or '(typed at a prompt; must be https://)'}",
@@ -389,7 +436,7 @@ def render(result: dict, out) -> None:
         p("  - " + line)
 
 
-#  main 
+# ---- main ------------------------------------------------------------------------------------------------
 def _ask(prompt: str, input_fn: Callable[[str], str]) -> str:
     return input_fn(prompt).strip()
 

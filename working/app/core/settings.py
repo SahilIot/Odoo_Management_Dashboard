@@ -148,7 +148,6 @@ def _port(environ: Mapping[str, str]) -> int:
 
 
 def _check_postgres_url(name: str, value: str) -> None:
-    3
     if (len(value) > _MAX_URL_LENGTH or value != value.strip() or "#" in value
             or any(ch.isspace() or ord(ch) < 32 for ch in value)):
         raise ConfigError(f"{name} is not a valid database address.")

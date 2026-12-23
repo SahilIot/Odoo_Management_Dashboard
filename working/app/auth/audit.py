@@ -17,17 +17,17 @@ _SECRET_SHAPES = re.compile(r"bearer|eyj|basic |\$argon2|[A-Za-z0-9_-]{8,}\.[A-Z
 def _safe_text(value: Any) -> bool:
     return isinstance(value, str) and bool(_SAFE_TEXT.fullmatch(value)) and not _SECRET_SHAPES.search(value)
 
-event_login_success = "login_success"
-event_login_failure = "login_failure"
-event_logout = "logout"
-event_user_created = "user_created"
-event_user_activated = "user_activated"
-event_user_deactivated = "user_deactivated"
-event_role_changed = "role_changed"
-event_department_changed = "department_changed"
-event_password_reset = "password_reset"
-event_user_updated = "user_updated"
-event_access_denied = "access_denied"
+EVENT_LOGIN_SUCCESS = "login_success"
+EVENT_LOGIN_FAILURE = "login_failure"
+EVENT_LOGOUT = "logout"
+EVENT_USER_CREATED = "user_created"
+EVENT_USER_ACTIVATED = "user_activated"
+EVENT_USER_DEACTIVATED = "user_deactivated"
+EVENT_ROLE_CHANGED = "role_changed"
+EVENT_DEPARTMENT_CHANGED = "department_changed"
+EVENT_PASSWORD_RESET = "password_reset"
+EVENT_USER_UPDATED = "user_updated"
+EVENT_ACCESS_DENIED = "access_denied"
 
 def _clean_value(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int)):

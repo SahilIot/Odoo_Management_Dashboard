@@ -1,4 +1,16 @@
+"""The one module that performs Odoo API calls for business-data sync (read-only).
 
+It implements ``RpcTransport`` for ``OdooReadOnlyProvider``. Guards, in order, before any I/O:
+  1. HTTPS only (``require_secure_transport``); plain HTTP is refused at construction.
+  2. model must be one of the five approved models;
+  3. method must be exactly ``fields_get`` or ``search_read``.
+Nothing else can be executed: there is no public way to pass another method name. Credentials are
+supplied by the caller (this module reads no environment and no files), are kept out of ``repr`` and
+are never put in an error message. TLS verification is always on.
+
+NOTE: Odoo has no read-only protocol mode, so these allowlists are client-side guards. The account's
+rights inside Odoo must be verified separately. Nothing here has been run against a real server.
+"""
 from __future__ import annotations
 
 import socket
@@ -7,6 +19,7 @@ import sys
 import xmlrpc.client
 from typing import Any, Callable
 from xml.parsers.expat import ExpatError
+
 from app.sync.approved_fields import ALLOWED_MODELS
 from app.sync.provider import ProviderError
 from app.sync.transport import InsecureTransportError, require_secure_transport
@@ -22,10 +35,12 @@ def mark_as_test_double(factory: Callable[[str], Any]) -> Callable[[str], Any]:
     setattr(factory, _TEST_DOUBLE_MARK, True)
     return factory
 
+
 def build_tls_context() -> ssl.SSLContext:
     context = ssl.create_default_context()  # certificate chain and host name are verified
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     return context
+
 
 class _SafeTransport(xmlrpc.client.SafeTransport):
     def __init__(self, timeout: float):
@@ -36,6 +51,7 @@ class _SafeTransport(xmlrpc.client.SafeTransport):
         conn = super().make_connection(host)
         conn.timeout = self._timeout
         return conn
+
 
 class OdooXmlRpcTransport:
     def __init__(self, url: str, database: str, login: str, secret: str, *, timeout: float = DEFAULT_TIMEOUT,

@@ -28,10 +28,13 @@ class TaskRunner(QObject):
         self._ids = itertools.count(1)
         self._callbacks: dict[int, tuple[Callable[[Any], None] | None, Callable[[BaseException], None] | None]] = {}
         self._outcome.connect(self._deliver)
+        self._closed = False
 
     def submit(self, fn: Callable[[], Any], on_success: Callable[[Any], None] | None = None,
                on_error: Callable[[BaseException], None] | None = None) -> int:
         task_id = next(self._ids)
+        if self._closed:                                  # shutting down: nothing new is started
+            return task_id
         self._callbacks[task_id] = (on_success, on_error)
         self._pool.start(_Job(self, task_id, fn))
         return task_id
@@ -53,5 +56,6 @@ class TaskRunner(QObject):
         self._callbacks.clear()
 
     def shutdown(self, timeout_ms: int = 3000) -> None:
+        self._closed = True
         self.cancel_callbacks()
         self._pool.waitForDone(timeout_ms)
