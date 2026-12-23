@@ -1,10 +1,8 @@
-"""Main dashboard window: themed shell (sidebar, header), pages, logout."""
-from __future__ import annotations
 
+from __future__ import annotations
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
-
 from desktop import navigation
 from desktop.api.client import ApiClient
 from desktop.api.models import CurrentUser
@@ -91,7 +89,7 @@ class MainWindow(QMainWindow):
         self._update_rail()
         self.sidebar.setCurrentRow(0)
 
-    # ---- sizing ------------------------------------------------------------------------------------------------------------------------
+    # sizing 
     @staticmethod
     def _default_size() -> QSize:
         w, h = WINDOW_DEFAULT_WIDTH, WINDOW_DEFAULT_HEIGHT
@@ -125,7 +123,7 @@ class MainWindow(QMainWindow):
     def rail_mode(self) -> bool:
         return self.sidebar.rail
 
-    # ---- theme -------------------------------------------------------------------------------------------------------------------------
+    # theme 
     def _on_theme_changed(self, name: str) -> None:
         self.header.theme_selector.set_current(name)
         apply_theme_tree(self, self.theme.tokens)
@@ -133,7 +131,7 @@ class MainWindow(QMainWindow):
             if nav is not None:
                 nav.viewport().update()
 
-    # ---- pages -------------------------------------------------------------------------------------------------------------------------
+    # pages 
     def _build_page(self, section: navigation.Section) -> QWidget:
         if navigation.sees_cards(self.user):
             page = CardsDashboardPage(self.theme.tokens, self._api, self._runner, username=self.user.username)
@@ -158,7 +156,7 @@ class MainWindow(QMainWindow):
             if hasattr(page, "ensure_loaded"):
                 page.ensure_loaded()
 
-    # ---- the four operations -------------------------------------------------------------------------------------------------------------
+    # the four operations 
     def _go_home(self, row: int) -> None:
         page = self.pages[row] if 0 <= row < len(self.pages) else None
         if isinstance(page, CardsDashboardPage) and page.current_view != "home":
@@ -170,7 +168,6 @@ class MainWindow(QMainWindow):
             self.pages[0].open_detail(self.operations[row].key)
 
     def _on_view_changed(self, key: str) -> None:
-        """Keep the sidebar and the header title in step with the page, however it was opened."""
         row = next((i for i, o in enumerate(self.operations) if o.key == key), -1)
         for nav, current in ((self.operations_nav, row), (self.sidebar, 0 if row < 0 else -1)):
             nav.blockSignals(True)

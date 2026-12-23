@@ -35,8 +35,6 @@ def _label(text: str = "", wrap: bool = False) -> QLabel:
 
 
 class _IconLabel(QLabel):
-    """A label that shows one themed icon."""
-
     def __init__(self, name: str, role: str, size: int, tokens: Tokens):
         super().__init__()
         self._name, self._role, self._size = name, role, size
@@ -59,10 +57,7 @@ class _IconLabel(QLabel):
 
 
 class Themed:
-    """Mixin: remembers the tokens and restyles on ``apply_theme``."""
-
     tokens: Tokens
-
     def _init_theme(self, tokens: Tokens) -> None:
         self.tokens = tokens
 
@@ -81,7 +76,6 @@ class Themed:
 
 
 def apply_theme_tree(root: QWidget, tokens: Tokens) -> None:
-    """Apply a theme to ``root`` and every themed component beneath it."""
     if isinstance(root, Themed):
         root.apply_theme(tokens)
     for child in root.findChildren(QWidget):
@@ -94,7 +88,6 @@ def apply_theme_tree(root: QWidget, tokens: Tokens) -> None:
 
 def _label_css(tokens: Tokens, color: str, size: str, weight: str = "weight_regular") -> str:
     return f"color: {tokens[color]}; font-size: {tokens[size]}pt; font-weight: {tokens[weight]}; background: transparent; border: none;"
-
 
 #  Card / Panel / heading 
 class Card(QFrame, Themed):
@@ -354,7 +347,6 @@ class StateBanner(QFrame, Themed):
 
 class EmptyState(QFrame, Themed):
    
-
     def __init__(self, title: str, text: str, tokens: Tokens, icon: str = "info", parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)

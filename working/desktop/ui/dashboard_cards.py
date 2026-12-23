@@ -1,10 +1,5 @@
-"""The dashboard: a welcome header, the four operation cards with their live counts, the first record of each list, and the detail pages.
 
-Every number comes from the service. Each count request also returns the first record of its list (the service puts the longest waiting one
-first), which is what the panel under the cards shows, so the panel needs no request of its own. A failed count is a dash, never a zero.
-"""
 from __future__ import annotations
-
 from datetime import date
 from typing import Callable, Mapping
 
@@ -50,8 +45,7 @@ CARD_HEIGHT = 150
 
 
 class DashboardCard(QPushButton, Themed):
-    """One clickable card: icon, title, live count, urgency chip, caption and 'View Details →'. Hover and keyboard focus are visible."""
-
+   
     def __init__(self, tokens: Tokens, key: str, title: str, icon: str, accent: str, caption: str, urgent: tuple[str, str],
                  parent: QWidget | None = None):
         super().__init__(parent)
@@ -111,7 +105,6 @@ class DashboardCard(QPushButton, Themed):
         self.count_label.set_loading(True)
 
     def set_count(self, count: int | None, caption: str | None = None, urgent: bool | None = None) -> None:
-        """``urgent`` says whether the list needs attention; without it any record does."""
         self.count = count
         self.count_label.set_value(count, UNAVAILABLE)
         if caption is not None:
@@ -184,8 +177,6 @@ class DashboardCard(QPushButton, Themed):
 
 
 class FirstRecordRow(QWidget, Themed):
-    """One line of the 'first in each list' panel."""
-
     def __init__(self, tokens: Tokens, title: str, icon: str, accent: str, open_record: Callable[[], None], last: bool):
         super().__init__()
         self._init_theme(tokens)
@@ -234,8 +225,6 @@ class FirstRecordRow(QWidget, Themed):
 
 
 class CardsDashboardPage(QWidget, Themed):
-    """Stack: 0 = the home page with the four cards, 1 = a full-page detail view with a 'Back to Dashboard' button."""
-
     session_expired = Signal()
     view_changed = Signal(str)                           # "home" or a card key
     count_changed = Signal(str, object)                  # card key, count or None
@@ -445,7 +434,6 @@ class CardsDashboardPage(QWidget, Themed):
         self.reload_counts()
 
     def open_first(self, key: str) -> bool:
-        """Open the record shown in the panel in the source system, after re-checking its link against its own record id."""
         if key not in self._first:
             return False
         record, base, model = self._first[key]
@@ -497,7 +485,6 @@ class CardsDashboardPage(QWidget, Themed):
 
     @staticmethod
     def _describe(key: str, record) -> tuple[str | None, str]:
-        """(reference, how long or how often) of the first record of one list."""
         if key == "nem":
             return record.number, f"Delay Count {record.delay_count:,}"
         if key == "ready":
@@ -507,7 +494,6 @@ class CardsDashboardPage(QWidget, Themed):
         return record.number, f"{record.days_pending:,} day{'' if record.days_pending == 1 else 's'} pending"
 
     def _arrived(self, card: DashboardCard, data) -> None:
-        """What every successful count has in common: sidebar count, synchronisation time and the first record of the list."""
         self._as_of[card.key] = data.as_of
         self.count_changed.emit(card.key, card.count)
         row = self.first_rows[card.key]
@@ -549,7 +535,6 @@ class CardsDashboardPage(QWidget, Themed):
         self.date_label.setText(long_date(date.today()))
 
     def _show_sync(self) -> None:
-        """The OLDEST of the four synchronisation times, so the page never looks fresher than its oldest number."""
         known = {card: self._as_of[card.key] for card in self.cards if card.key in self._as_of}
         times = [t for t in known.values() if parse_utc(t) is not None]
         if not known:

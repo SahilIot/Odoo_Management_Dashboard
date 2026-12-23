@@ -1,16 +1,13 @@
-
+# Validating and restricting the backend address
 from __future__ import annotations
-
 import ipaddress
 from urllib.parse import urlsplit
-
 DEFAULT_BACKEND_URL = "http://127.0.0.1:8000"
 LOOPBACK_NAMES = ("localhost",)
 
 
 class BackendUrlError(ValueError):
-    """The message never contains the rejected address."""
-
+   pass
 
 def is_loopback_host(host: str | None) -> bool:
     if not host:
@@ -23,9 +20,7 @@ def is_loopback_host(host: str | None) -> bool:
     except ValueError:
         return False
 
-
 def validate_backend_url(url: object) -> str:
-
     if not isinstance(url, str) or not url or len(url) > 200 or any(c.isspace() or ord(c) < 32 for c in url):
         raise BackendUrlError("The backend address is not valid.")
     try:

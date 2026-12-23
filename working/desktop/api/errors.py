@@ -1,9 +1,6 @@
-
+# Custom exception system for desktop application
 from __future__ import annotations
-
-
 class ApiError(Exception):
-    """Base class. ``message`` is safe to show to the user."""
     default_message = "The request failed."
 
     def __init__(self, message: str | None = None):
@@ -16,7 +13,6 @@ class NotAuthenticated(ApiError):
 
 
 class SessionExpired(NotAuthenticated):
-    """A signed-in request was answered with 401: the token expired, was revoked or the account changed."""
     default_message = "Your session has ended. Please sign in again."
 
 
@@ -29,7 +25,6 @@ class PermissionDenied(ApiError):
 
 
 class RejectedRequest(ApiError):
-    """HTTP 422: the server did not accept the input."""
     default_message = "The request was not accepted."
 
 

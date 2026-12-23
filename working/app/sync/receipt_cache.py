@@ -1,12 +1,9 @@
-
+# DB Query and cache-support layer for Odoo receipt records
 from __future__ import annotations
-
 from datetime import datetime
 from typing import Sequence
-
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-
 from app.auth.roles import Department
 from app.auth.scope import DepartmentScope, scoped_receipt_records
 from app.models.sync import OdooRecord
@@ -14,7 +11,6 @@ from app.models.sync import OdooRecord
 PICKING, MOVE = "stock.picking", "stock.move"
 MAX_PICKINGS = 100_000
 BATCH = 2000
-
 
 def stream_rows(session: Session, scope: DepartmentScope, model: str, limit: int, where: Sequence = ()) -> tuple[list[OdooRecord], bool]:
  
@@ -29,16 +25,13 @@ def stream_rows(session: Session, scope: DepartmentScope, model: str, limit: int
             break
     return rows[:limit], len(rows) > limit
 
-
 def receipt_as_of(session: Session, scope: DepartmentScope) -> datetime | None:
     if not scope.allows(Department.PURCHASE):
         return None
     stmt = scoped_receipt_records(scope).where(OdooRecord.model == PICKING).with_only_columns(func.max(OdooRecord.last_synced_at))
     return session.execute(stmt).scalar()
 
-
 def receipt_fingerprint(session: Session, scope: DepartmentScope) -> tuple | None:
-    """A cheap signature of the cached receipt rows (aggregates only; no row data is loaded)."""
     if not scope.allows(Department.PURCHASE):
         return None
     out = []

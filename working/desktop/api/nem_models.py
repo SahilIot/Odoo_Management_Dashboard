@@ -1,15 +1,12 @@
-
+# Response models and validation logic for NEM Delayed Orders API
 from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Any
-
 from desktop.api.errors import UnexpectedResponse
 from desktop.api.models import _mapping, _need
 from desktop.api.purchase_models import LinkInfo, RECEIPT_MODEL, _count, _is_id, _name, parse_link_info, validate_record_link
 
 MAX_ITEMS = 100
-
 
 @dataclass(frozen=True)
 class NemRow:
@@ -24,7 +21,6 @@ class NemRow:
     responsible: str | None
     link: str | None
 
-
 @dataclass(frozen=True)
 class NemPage:
     title: str
@@ -38,7 +34,6 @@ class NemPage:
     truncated: bool
     link: LinkInfo
 
-
 def _row(data: Any, base: str | None) -> NemRow:
     d = _mapping(data)
     record_id, count = _need(d, "id", int), _need(d, "delay_count", int)
@@ -48,7 +43,6 @@ def _row(data: Any, base: str | None) -> NemRow:
                   state=_need(d, "state", str, optional=True), state_label=_need(d, "state_label", str),
                   scheduled_date=_need(d, "scheduled_date", str, optional=True), purchase_order=_name(d, "purchase_order"),
                   responsible=_name(d, "responsible"), link=validate_record_link(d.get("record_url"), record_id, base, RECEIPT_MODEL))
-
 
 def parse_nem_page(data: Any) -> NemPage:
     d = _mapping(data)

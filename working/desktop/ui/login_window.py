@@ -1,4 +1,4 @@
-"""Login window: username, hidden password, progress indicator, one generic failure message."""
+
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
@@ -21,8 +21,6 @@ KIND_ICONS = {MESSAGE_ERROR: ("warning", "overdue"), MESSAGE_INFO: ("info", "inf
 
 
 class MessageLabel(QLabel):
-    """The sign-in message. Plain text; ``kind`` ('error' or 'info') drives its colour and a matching icon, so colour is never the only cue."""
-
     def __init__(self, icon: _IconLabel, parent: QWidget | None = None):
         super().__init__("", parent)
         self._icon = icon
@@ -174,7 +172,6 @@ class LoginWindow(QWidget):
         self.message.setText(text)
 
     def reset(self, message: str = "") -> None:
-        """Back to a clean sign-in form (used after logout or an expired session)."""
         self._set_busy(False)
         self.password.clear()
         self.message.set_kind(MESSAGE_INFO)

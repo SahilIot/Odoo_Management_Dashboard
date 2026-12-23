@@ -16,14 +16,11 @@ Tokens = Mapping[str, object]
 
 
 def mix(a: str, b: str, amount: float) -> QColor:
-    """The colour ``amount`` of the way (0 to 1) from ``a`` to ``b``."""
     x, y, k = QColor(str(a)), QColor(str(b)), min(1.0, max(0.0, amount))
     return QColor(*(round(p + (q - p) * k) for p, q in ((x.red(), y.red()), (x.green(), y.green()), (x.blue(), y.blue()))))
 
 
 class Pulse(QTimer):
-    """A slow 0 to 1 to 0 phase for loading placeholders. It runs only between ``begin`` and ``stop``, and never when motion is off."""
-
     def __init__(self, widget: QWidget):
         super().__init__(widget)
         self.phase = 0.0
@@ -43,8 +40,6 @@ class Pulse(QTimer):
 
 
 class CountLabel(QLabel):
-    """A large figure. ``text()`` is always the real value at once; only the painted number counts up to it."""
-
     def __init__(self, tokens: Tokens, parent: QWidget | None = None):
         super().__init__(parent)
         self._tokens = tokens
@@ -99,8 +94,7 @@ class CountLabel(QLabel):
 
 
 class IconTile(QLabel):
-    """An icon on a softly tinted rounded square. ``emphasis`` (0 to 1) enlarges the icon a little while its card is hovered."""
-
+   
     def __init__(self, icon: str, role: str, tokens: Tokens, size: int = 38, icon_size: int = 21, parent: QWidget | None = None):
         super().__init__(parent)
         self._icon, self._role, self._icon_size = icon, role, icon_size
@@ -132,8 +126,7 @@ class IconTile(QLabel):
 
 
 class RefreshButton(QPushButton, Themed):
-    """'Refresh' with an icon that turns while data is loading and shows a short check mark when it has arrived."""
-
+  
     def __init__(self, tokens: Tokens, accessible_name: str, parent: QWidget | None = None):
         super().__init__("Refresh", parent)
         self._init_theme(tokens)
@@ -187,8 +180,7 @@ class RefreshButton(QPushButton, Themed):
 
 
 class SearchField(QLineEdit, Themed):
-    """A search box with a magnifier and a clear button. ``searched`` is emitted a moment after typing stops."""
-
+  
     searched = Signal(str)
 
     def __init__(self, tokens: Tokens, placeholder: str, parent: QWidget | None = None):
@@ -220,8 +212,7 @@ class SearchField(QLineEdit, Themed):
 
 
 class Dropdown(QComboBox, Themed):
-    """A dropdown of (key, label) options with a painted chevron. It ignores the mouse wheel until it has been clicked."""
-
+   
     def __init__(self, tokens: Tokens, name: str, options: Sequence[tuple[str, str]], parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -255,7 +246,6 @@ class Dropdown(QComboBox, Themed):
 
 
 class SkeletonTable(QWidget, Themed):
-    """Grey placeholder rows in the shape of a table, shown only while the first page of a list is loading."""
 
     ROWS = 7
 
@@ -303,8 +293,6 @@ class SkeletonTable(QWidget, Themed):
 
 
 class CrossFade(QWidget):
-    """A picture of the page being left, laid over the new page and faded out. It never takes clicks and removes itself."""
-
     def __init__(self, target: QWidget):
         super().__init__(target)
         self._picture = target.grab()

@@ -1,10 +1,8 @@
-
+# Odoo record links, supplier names,purchase-order references and receipt IDs.
 from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
-
 from desktop.api.errors import UnexpectedResponse
 from desktop.api.models import _mapping, _need
 
@@ -14,13 +12,10 @@ LINKABLE_MODELS = (RECEIPT_MODEL, ALERT_MODEL)       # the only record types the
 MAX_ID = 2_147_483_647
 LINK_UNAVAILABLE_TEXT = "This link could not be verified, so it is disabled."
 
-
 def _is_id(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MAX_ID
 
-
 def validate_record_link(url: Any, record_id: Any, base: Any, model: str = RECEIPT_MODEL) -> str | None:
-    """The URL if it is exactly the form link of ``model`` (default: stock.picking) for ``record_id`` on ``base``; otherwise None."""
     if model not in LINKABLE_MODELS:
         return None
     if not (isinstance(url, str) and isinstance(base, str) and _is_id(record_id)) or len(url) > 400 or len(base) > 200:
@@ -42,20 +37,17 @@ def validate_record_link(url: Any, record_id: Any, base: Any, model: str = RECEI
         return None
     return url
 
-
 @dataclass(frozen=True)
 class LinkInfo:
     configured: bool
     base: str | None
     message: str | None
 
-
 def _count(d, key: str) -> int:
     value = _need(d, key, int)
     if value < 0:
         raise UnexpectedResponse()
     return value
-
 
 def _name(d, key: str) -> str | None:
     ref = d.get(key)
@@ -64,7 +56,6 @@ def _name(d, key: str) -> str | None:
     ref = _mapping(ref)
     _need(ref, "id", int)
     return _need(ref, "name", str)
-
 
 def parse_link_info(data: Any) -> LinkInfo:
     d = _mapping(data)

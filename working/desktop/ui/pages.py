@@ -1,9 +1,7 @@
-"""Content pages for the main window."""
-from __future__ import annotations
 
+from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
-
 from desktop.api.models import CurrentUser
 
 PENDING_TEXT = "Business data integration pending"

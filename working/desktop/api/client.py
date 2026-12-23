@@ -1,11 +1,8 @@
-
+# Desktop application`s API communication layer.
 from __future__ import annotations
-
 import threading
 from typing import Any
-
 import httpx
-
 from desktop.api import aging_models, gr_models, incoming_models, models, nem_models
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
@@ -17,11 +14,9 @@ MAX_RESPONSE_BYTES = 2_000_000
 MAX_PAGE_SIZE = 200
 RECEIPT_MAX_PAGE_SIZE = 100
 
-
 def make_http_client() -> httpx.Client:
     return httpx.Client(timeout=httpx.Timeout(READ_TIMEOUT, connect=CONNECT_TIMEOUT), follow_redirects=False,
                         trust_env=False, headers={"Accept": "application/json", "User-Agent": "odoo-dashboard-desktop/0.1"})
-
 
 class ApiClient:
     def __init__(self, base_url: str = DEFAULT_BACKEND_URL, *, http_client: httpx.Client | None = None):

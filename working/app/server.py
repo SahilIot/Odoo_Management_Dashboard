@@ -1,18 +1,15 @@
-
+# Main application entry
 from __future__ import annotations
-
 import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Callable
-
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
-
 from app.config import assert_loopback
 from app.api import admin as admin_routes
 from app.api import auth as auth_routes
@@ -26,10 +23,7 @@ EngineFactory = Callable[[str], Engine]
 _NO_STORE = {"Cache-Control": "no-store"}
 _UNAVAILABLE = {"status": "unavailable"}
 
-
 class _EngineHolder:
-    """Creates the engine on first use and disposes it once. Holds no credentials beyond the engine."""
-
     def __init__(self, settings: DashboardSettings, factory: EngineFactory):
         self._settings, self._factory = settings, factory
         self._engine: Engine | None = None
@@ -58,13 +52,10 @@ def _utcnow() -> datetime:
 _QUIET_ROUTES = frozenset({"/health", "/health/ready"})
 _GENERIC_500 = b'{"detail":"Internal server error"}'
 
-
 class RequestLogMiddleware:
-
 
     def __init__(self, app):
         self.app = app
-
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
@@ -77,7 +68,6 @@ class RequestLogMiddleware:
                 state["started"] = True
                 state["status"] = message.get("status") if isinstance(message.get("status"), int) else 0
             await send(message)
-
         try:
             await self.app(scope, receive, send_wrapper)
         except Exception as exc:

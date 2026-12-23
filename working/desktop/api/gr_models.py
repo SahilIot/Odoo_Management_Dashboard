@@ -1,15 +1,12 @@
-
+# DEsktop response-model and valiation layer for GR Entries
 from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Any
-
 from desktop.api.errors import UnexpectedResponse
 from desktop.api.models import _mapping, _need
 from desktop.api.purchase_models import LinkInfo, RECEIPT_MODEL, _count, _is_id, _name, parse_link_info, validate_record_link
 
 MAX_ITEMS = 100
-
 
 @dataclass(frozen=True)
 class GrRow:

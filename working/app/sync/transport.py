@@ -1,12 +1,9 @@
-
+# Transport security validation module for Odoo connection
 from __future__ import annotations
-
 from urllib.parse import urlsplit
 
-
 class InsecureTransportError(Exception):
-    """The address is not allowed for sending credentials. The message never contains the address."""
-
+    pass
 
 def require_secure_transport(url: str) -> str:
     if not isinstance(url, str) or not url.strip() or url != url.strip():

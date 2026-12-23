@@ -1,9 +1,7 @@
-
+# Desktop response-model and validation  layer for incoming QC - Ready Aging
 from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Any
-
 from desktop.api.errors import UnexpectedResponse
 from desktop.api.models import _mapping, _need
 from desktop.api.purchase_models import LinkInfo, RECEIPT_MODEL, _count, _is_id, _name, parse_link_info, validate_record_link
@@ -12,7 +10,6 @@ MAX_ITEMS = 100
 MAX_PRODUCTS = 10
 ORIGIN_BASELINE, ORIGIN_TRANSITION = "baseline", "observed_transition"
 ORIGINS = (ORIGIN_BASELINE, ORIGIN_TRANSITION)
-
 
 @dataclass(frozen=True)
 class IncomingRow:
@@ -30,7 +27,6 @@ class IncomingRow:
     scheduled_date: str | None
     link: str | None
 
-
 @dataclass(frozen=True)
 class IncomingPage:
     title: str
@@ -44,13 +40,11 @@ class IncomingPage:
     as_of: str | None
     link: LinkInfo
 
-
 def _products(d) -> tuple[str, ...]:
     value = d.get("products")
     if not isinstance(value, list) or len(value) > MAX_PRODUCTS or any(not isinstance(p, str) for p in value):
         raise UnexpectedResponse()
     return tuple(value)
-
 
 def _row(data: Any, base: str | None) -> IncomingRow:
     d = _mapping(data)
@@ -63,7 +57,6 @@ def _row(data: Any, base: str | None) -> IncomingRow:
                        ready_since=_need(d, "ready_since", str), observed_seconds=seconds, ready_origin=origin, reached_48h=_need(d, "reached_48h", bool),
                        scheduled_date=_need(d, "scheduled_date", str, optional=True),
                        link=validate_record_link(d.get("record_url"), record_id, base, RECEIPT_MODEL))
-
 
 def parse_incoming_page(data: Any) -> IncomingPage:
     d = _mapping(data)

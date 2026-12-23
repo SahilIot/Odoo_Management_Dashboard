@@ -1,9 +1,7 @@
-
+# Desktop application`s API response parsing layer
 from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Any
-
 from desktop.api.errors import UnexpectedResponse
 from desktop.api.models import _mapping, _need
 from desktop.api.purchase_models import ALERT_MODEL, LinkInfo, _count, _is_id, _name, parse_link_info, validate_record_link
@@ -11,7 +9,6 @@ from desktop.api.purchase_models import ALERT_MODEL, LinkInfo, _count, _is_id, _
 MAX_ITEMS = 100
 ORIGIN_SOURCE, ORIGIN_OBSERVED = "source_status_time", "observed_change"
 ORIGINS = (ORIGIN_SOURCE, ORIGIN_OBSERVED)
-
 
 @dataclass(frozen=True)
 class AgingRow:
@@ -28,7 +25,6 @@ class AgingRow:
     days_in_stage: int
     link: str | None
 
-
 @dataclass(frozen=True)
 class AgingPage:
     title: str
@@ -41,7 +37,6 @@ class AgingPage:
     as_of: str | None
     link: LinkInfo
 
-
 def _row(data: Any, base: str | None) -> AgingRow:
     d = _mapping(data)
     record_id, seconds, days = _need(d, "id", int), _need(d, "seconds_in_stage", int), _need(d, "days_in_stage", int)
@@ -52,7 +47,6 @@ def _row(data: Any, base: str | None) -> AgingRow:
                     purchase_order=_name(d, "purchase_order"), product=_name(d, "product"), stage=_need(d, "stage", str),
                     stage_entry=_need(d, "stage_entry", str), entry_origin=origin, seconds_in_stage=seconds, days_in_stage=days,
                     link=validate_record_link(d.get("record_url"), record_id, base, ALERT_MODEL))
-
 
 def parse_aging_page(data: Any) -> AgingPage:
     d = _mapping(data)

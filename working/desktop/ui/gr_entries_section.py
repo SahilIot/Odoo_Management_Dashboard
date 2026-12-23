@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 from desktop.ui.table_section import ANY, DASH, LINK_COLUMN_WIDTH, RECENT_DATES, SERVICE_ORDER, TableSection, ist_datetime
@@ -13,7 +12,6 @@ HEADERS = tuple(c.title for c in COLUMNS)
 OPEN_COLUMN = len(HEADERS) - 1
 STATE_COLOURS = {"draft": "neutral", "waiting": "warning", "confirmed": "warning", "assigned": "info"}
 EMPTY_TEXT = "No GR entry has been pending for 3 days or more."
-
 
 class GrEntriesSection(TableSection):
     OBJECT_NAME = "gr_entries_section"

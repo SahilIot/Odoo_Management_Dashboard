@@ -1,12 +1,9 @@
-
+# Starting point of you Dashboard -> execute -m desktop
 from __future__ import annotations
-
 import argparse
 import sys
-
 from desktop.api.client import ApiClient
 from desktop.config import DEFAULT_BACKEND_URL, BackendUrlError
-
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m desktop", description="Odoo Management Dashboard desktop client")
@@ -14,7 +11,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="loopback backend address only (default: %(default)s)")
     parser.add_argument("--reduce-motion", action="store_true", help="switch every animation off")
     return parser.parse_args(argv)
-
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(list(sys.argv[1:] if argv is None else argv))

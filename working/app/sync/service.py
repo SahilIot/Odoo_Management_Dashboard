@@ -1,16 +1,13 @@
-
+# Central Odoo Sync service -> connect provider, approved-feild security rules, db models, sync tracking and ready/incoming OC tracking
 from __future__ import annotations
-
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Mapping
-
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
-
 from app.core import log as safe_log
 from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL,
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
@@ -21,10 +18,8 @@ from app.sync.provider import ProviderError, RecordProvider
 
 ODOO_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
-
 class SyncRefused(Exception):
-    """The sync was not started (wrong environment, unknown model, run already in progress)."""
-
+    pass
 
 @dataclass(frozen=True)
 class SyncResult:
@@ -39,10 +34,8 @@ class SyncResult:
     error_code: str | None = None
     error_message: str | None = None
 
-
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
 
 def _upsert(session: Session, values: list[dict]) -> None:
     dialect = session.get_bind().dialect.name
@@ -58,8 +51,7 @@ def _upsert(session: Session, values: list[dict]) -> None:
         set_={"data": stmt.excluded.data, "odoo_write_date": stmt.excluded.odoo_write_date,
               "last_synced_at": stmt.excluded.last_synced_at, "last_run_id": stmt.excluded.last_run_id})
     session.execute(stmt, values)
-
-
+# Main Sync Controller
 class SyncService:
     def __init__(self, session_factory: sessionmaker[Session], provider: RecordProvider, *,
                  approved_fields: Mapping[str, tuple[str, ...]] | None = None,

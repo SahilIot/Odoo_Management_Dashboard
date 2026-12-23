@@ -1,8 +1,6 @@
 
 from __future__ import annotations
-
 from typing import Mapping
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
@@ -17,12 +15,9 @@ Tokens = Mapping[str, object]
 ENVIRONMENT_LABEL = "Environment label: TEST (configured, not independently verified)."
 CACHED_NOTE = "Cached from the last synchronisation, not a live Odoo query."
 
-
 class FilterBar(QWidget, Themed):
-    """Search, the filters this list really has, sorting and 'Clear'. Emits the complete view whenever one of them changes."""
 
     changed = Signal(object)                             # View
-
     def __init__(self, section: TableSection, tokens: Tokens, parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -91,7 +86,6 @@ class FilterBar(QWidget, Themed):
         self.clear_button.setStyleSheet(
             f"QPushButton {{ background: transparent; color: {t['accent']}; border: {t['border_width']}px solid transparent; padding: 0 {t['space_2']}px; }} "
             f"QPushButton:hover {{ background: {t['accent_soft']}; }} QPushButton:focus {{ border: {t['focus_width']}px solid {t['focus']}; }}")
-
 
 class DetailPage(QScrollArea, Themed):
     session_expired = Signal()

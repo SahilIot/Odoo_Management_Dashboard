@@ -1,7 +1,6 @@
+# Validating and restricting the backend address
 from __future__ import annotations
-
 from PySide6.QtCore import QObject
-
 from desktop.api.client import ApiClient
 from desktop.api.errors import ApiError
 from desktop.api.models import CurrentUser

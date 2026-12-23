@@ -1,11 +1,8 @@
-
+# Backgroud task manager
 from __future__ import annotations
-
 import itertools
 from typing import Any, Callable
-
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
-
 
 class _Job(QRunnable):
     def __init__(self, runner: "TaskRunner", task_id: int, fn: Callable[[], Any]):
@@ -20,7 +17,6 @@ class _Job(QRunnable):
             self._runner._outcome.emit(self._task_id, False, exc)
         else:
             self._runner._outcome.emit(self._task_id, True, result)
-
 
 class TaskRunner(QObject):
     _outcome = Signal(int, bool, object)
@@ -54,7 +50,6 @@ class TaskRunner(QObject):
             handler(payload)
 
     def cancel_callbacks(self) -> None:
-        """Forget every pending callback (used when a window is closed); running jobs just finish silently."""
         self._callbacks.clear()
 
     def shutdown(self, timeout_ms: int = 3000) -> None:

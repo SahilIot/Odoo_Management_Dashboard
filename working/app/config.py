@@ -1,6 +1,5 @@
-
+# Odoo connection config and env security
 from __future__ import annotations
-
 import ipaddress
 import os
 import socket
@@ -9,7 +8,6 @@ from urllib.parse import urlparse
 
 BIND_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
-
 ENV_TEST = "test"
 ENV_PRODUCTION = "production"
 ENVIRONMENTS = (ENV_TEST, ENV_PRODUCTION)
@@ -23,20 +21,16 @@ _CREDENTIAL_SUFFIXES = ("DB", "USERNAME", "PASSWORD")
 
 
 class ConfigError(Exception):
-    """Configuration is invalid. The message never contains a secret or a URL."""
-
+    pass
 
 def assert_loopback(host: str) -> str:
-    """Refuse any bind address other than 127.0.0.1 (the API must not reach the office network)."""
     if host != BIND_HOST:
         raise ConfigError(f"The API may bind only to {BIND_HOST}, not {host!r}.")
     return host
 
-
 def _clean(value: str | None) -> str | None:
     value = (value or "").strip()
     return value or None
-
 
 def _normalized_ip(host: str):
     bare = host.strip("[]")
@@ -51,14 +45,12 @@ def _normalized_ip(host: str):
         ip = ip.ipv4_mapped
     return ip
 
-
 def _same_host_as_test_server(host: str) -> bool:
     test_host = urlparse(TEST_ODOO_URL).hostname or ""
     if host == test_host:
         return True
     ip, test_ip = _normalized_ip(host), _normalized_ip(test_host)
     return ip is not None and test_ip is not None and ip == test_ip
-
 
 def validate_url_for_environment(environment: str, url: str | None) -> str:
 
@@ -93,7 +85,6 @@ def validate_url_for_environment(environment: str, url: str | None) -> str:
         raise ConfigError("The test environment may only use the approved test server address.")
     return canonical
 
-
 @dataclass(frozen=True)
 class Settings:
     odoo_env: str | None = None
@@ -114,10 +105,8 @@ class Settings:
 
     __str__ = __repr__
 
-
 def _any_odoo_variable(env) -> bool:
     return any(_clean(env.get(k)) for k in env if k.startswith(("ODOO_TEST_", "ODOO_PROD_")) or k in _LEGACY_VARS)
-
 
 def load_settings(environ: dict[str, str] | None = None) -> Settings:
     env = os.environ if environ is None else environ

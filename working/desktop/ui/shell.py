@@ -58,13 +58,11 @@ QProgressBar::chunk { background: ${accent}; border-radius: 2px; }
 
 
 def shell_stylesheet(tokens: Tokens) -> str:
-    """Extra application-wide rules for the shell, login and generic page labels. ``KeyError`` if a token is missing."""
     return _SHELL_QSS.substitute({k: v for k, v in tokens.items()}).strip() + "\n"
 
 
 #  eliding label 
 class ElidedLabel(QLabel):
-    """A single-line plain-text label that is *painted* elided when too narrow. ``text()`` always returns the full text."""
 
     def __init__(self, text: str = "", parent: QWidget | None = None):
         super().__init__(text, parent)
@@ -96,7 +94,6 @@ class ElidedLabel(QLabel):
 
 #  sidebar 
 class NavDelegate(QStyledItemDelegate):
-    """Paints one navigation row: icon, text (expanded mode only), hover, active and keyboard-focus states."""
 
     ROW_HEIGHT = 42
 
