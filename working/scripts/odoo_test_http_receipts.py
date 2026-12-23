@@ -11,6 +11,7 @@ for _p in (os.path.dirname(_HERE), _HERE):
         sys.path.insert(0, _p)
 
 import odoo_test_http as _base  # noqa: E402
+from app.sync.odoo_provider import is_lookup_request
 from app.sync.approved_fields import (QUALITY_MODELS, RECEIPT_MODELS, SYNC_APPROVED_FIELDS as RECEIPT_APPROVED_FIELDS,  # noqa: E402
                                       SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS)
 from app.sync.provider import ProviderError  # noqa: E402
@@ -32,6 +33,11 @@ def check_search_read(model: str, args: Any, kwargs: Any) -> tuple[list, dict]:
     if not isinstance(args, list) or len(args) != 1 or not isinstance(args[0], list):
         raise bad
     domain = args[0]
+    if isinstance(kwargs, dict) and set(kwargs) == {"fields", "limit", "order"} and is_lookup_request(model, domain, kwargs):
+        if not all(_is_id(i) for c in domain if isinstance(c, list) and c[:2] == ["id", "in"] for i in c[2]):
+            raise bad
+        return [[list(c) if isinstance(c, list) else c for c in domain]], {"fields": list(kwargs["fields"]),
+                                                                        "limit": kwargs["limit"], "order": "id asc"}
     if domain[:len(fixed)] != fixed or any(type(t) is not str for c in domain[:len(fixed)] for t in c):
         raise bad
     rest = domain[len(fixed):]

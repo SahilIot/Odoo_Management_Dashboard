@@ -42,6 +42,8 @@ QUALITY_DOMAIN_FILTERS: dict[str, list] = {"quality.alert": [["company_id.name",
 JSON_FIELDS: frozenset[tuple[str, str]] = frozenset({("quality.alert", "duration_tracking")})
 MAX_JSON_ENTRIES = 64
 MAX_JSON_SECONDS = 10 * 365 * 86_400
+# Models whose stale records may be reconciled (stage definitions never are: a lost one would unhide Solved alerts).
+RECONCILE_MODELS: tuple[str, ...] = ("stock.picking", "stock.move", "quality.alert")
 SYNC_MODELS: tuple[str, ...] = ALLOWED_MODELS + RECEIPT_MODELS + ("quality.alert.stage",)
 SYNC_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {**APPROVED_FIELDS, **RECEIPT_APPROVED_FIELDS, **QUALITY_APPROVED_FIELDS}
 SYNC_DOMAIN_FILTERS: dict[str, list] = {**RECEIPT_DOMAIN_FILTERS, **QUALITY_DOMAIN_FILTERS}

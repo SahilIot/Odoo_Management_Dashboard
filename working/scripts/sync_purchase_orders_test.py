@@ -61,6 +61,9 @@ class _CountingProvider:
     def discover_fields(self, model):
         return self._inner.discover_fields(model)
 
+    def lookup(self, *args, **kwargs):
+        return self._inner.lookup(*args, **kwargs)
+
     def fetch_page(self, *args, **kwargs):
         page = self._inner.fetch_page(*args, **kwargs)
         self.batches += 1

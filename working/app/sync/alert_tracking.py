@@ -31,18 +31,21 @@ def read_alert(data: object) -> tuple[int, str, dict, float] | None:
         return None
     if not isinstance(status, dict):
         return None
-    seconds = status.get(str(stage[0]), 0)             # a stage with no entry yet means "just entered"
+    seconds = status.get(str(stage[0]))                # Odoo always includes the current stage: no entry = no time
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds < 0:
         return None
     return stage[0], stage[1][:MAX_NAME], status, float(seconds)
 
 
-def observe(session: Session, observed_at: datetime) -> dict:
+def observe(session: Session, observed_at: datetime, run_id: int | None = None) -> dict:
     now = _utc(observed_at)
     counts = {"tracked": 0, "started": 0, "moved": 0, "returned": 0}
     seen: dict[int, tuple[int, str, dict, float]] = {}
-    stmt = (select(OdooRecord.odoo_id, OdooRecord.data).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.model == ALERT)
+    stmt = (select(OdooRecord.odoo_id, OdooRecord.data).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.model == ALERT,
+                                                    OdooRecord.removed_at.is_(None))
             .order_by(OdooRecord.odoo_id).execution_options(yield_per=2000))
+    if run_id is not None:
+        stmt = stmt.where(OdooRecord.last_run_id == run_id)
     for odoo_id, data in session.execute(stmt):
         found = read_alert(data)
         if found is not None:

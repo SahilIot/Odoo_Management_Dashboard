@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
+from app.sync.reconcile import not_removed
 from app.auth.roles import Department
 from app.auth.scope import DepartmentScope, scoped_receipt_records
 from app.models.sync import SOURCE_TEST, OdooRecord
@@ -59,7 +60,8 @@ def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, 
     now = rules.as_utc(now)
     T = PickingReadyTracking
     where = (T.source_environment == SOURCE_TEST, T.last_state == READY_STATE, T.ready_since.is_not(None),
-             or_(T.operation_type == TRACKED_OPERATION_TYPE, T.operation_type.like("%: " + TRACKED_OPERATION_TYPE)))
+             or_(T.operation_type == TRACKED_OPERATION_TYPE, T.operation_type.like("%: " + TRACKED_OPERATION_TYPE)),
+             not_removed(receipt_cache.PICKING, T.picking_id))
     total = session.scalar(select(func.count()).select_from(T).where(*where)) or 0
     reached = session.scalar(select(func.count()).select_from(T).where(*where, T.ready_since <= now - MIN_READY)) or 0
     rows = list(session.scalars(select(T).where(*where).order_by(T.ready_since, T.picking_id).limit(page_size).offset((page - 1) * page_size)))

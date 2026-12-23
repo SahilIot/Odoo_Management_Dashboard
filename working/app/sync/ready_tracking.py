@@ -26,12 +26,15 @@ def _utc(moment: datetime) -> datetime:
         raise ValueError("The observation time must be timezone-aware (UTC).")
     return moment.astimezone(timezone.utc)
 
-def observe(session: Session, observed_at: datetime) -> dict:
+def observe(session: Session, observed_at: datetime, run_id: int | None = None) -> dict:
     now = _utc(observed_at)
     counts = {"tracked": 0, "started": 0, "baselined": 0, "cleared": 0}
     seen: dict[int, tuple[str, str]] = {}
-    stmt = (select(OdooRecord.odoo_id, OdooRecord.data).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.model == PICKING)
+    stmt = (select(OdooRecord.odoo_id, OdooRecord.data).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.model == PICKING,
+                                                    OdooRecord.removed_at.is_(None))
             .order_by(OdooRecord.odoo_id).execution_options(yield_per=2000))
+    if run_id is not None:
+        stmt = stmt.where(OdooRecord.last_run_id == run_id)
     for odoo_id, data in session.execute(stmt):
         if not isinstance(data, dict) or not is_tracked_type(data.get("picking_type_id")):
             continue

@@ -4,15 +4,18 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Mapping
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from app.core import log as safe_log
 from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL,
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
-from app.sync import alert_tracking, ready_tracking
-from app.sync.approved_fields import SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_MODELS as ALLOWED_MODELS
+from app.sync import alert_tracking, lease, ready_tracking
+from app.sync import reconcile as reconciliation
+from app.sync.approved_fields import RECONCILE_MODELS, SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_MODELS as ALLOWED_MODELS
+from app.sync.lease import LeaseLost
+from app.sync.reconcile import Approval
 from app.sync.odoo_provider import validate_approved_fields
 from app.sync.provider import ProviderError, RecordProvider
 
@@ -49,7 +52,8 @@ def _upsert(session: Session, values: list[dict]) -> None:
     stmt = stmt.on_conflict_do_update(
         index_elements=["source_environment", "model", "odoo_id"],
         set_={"data": stmt.excluded.data, "odoo_write_date": stmt.excluded.odoo_write_date,
-              "last_synced_at": stmt.excluded.last_synced_at, "last_run_id": stmt.excluded.last_run_id})
+              "last_synced_at": stmt.excluded.last_synced_at, "last_run_id": stmt.excluded.last_run_id,
+              "removed_at": None, "removal_reason": None})
     session.execute(stmt, values)
 # Main Sync Controller
 class SyncService:
@@ -64,41 +68,68 @@ class SyncService:
         self._approved = approved_fields if approved_fields is not None else APPROVED_FIELDS
         self._page_size, self._max_pages, self._max_records = page_size, max_pages, max_records
         self._stale_after, self._overlap = stale_after, overlap
+        self._tokens: dict[int, tuple[str, int]] = {}                  # run id -> (model, fencing token)
+        self._unclean: set[int] = set()                                # runs whose pagination looked wrong
+
+    def _fence(self, s: Session, run_id: int):
+        model, token = self._tokens[run_id]
+        return lease.hold(s, model, token)
+
+    def _heartbeat(self, run_id: int) -> None:
+        with self._sf() as s:
+            self._fence(s, run_id)
+            s.commit()
 
     # run bookkeeping 
     def _start_run(self, model: str, mode: str) -> int:
         now = self._clock()
         with self._sf() as s:
+            held = lease.locked_lease(s, model)
+            if not lease.is_free(s, held):
+                raise SyncRefused("A sync for this model is already running.")
+            stale = [SyncRun.started_at < now - self._stale_after]      # a run that never had a lease
+            if held.run_id is not None:
+                stale.append(SyncRun.id == held.run_id)                  # its lease expired: take over
             s.execute(update(SyncRun).where(
                 SyncRun.source_environment == SOURCE_TEST, SyncRun.model == model,
-                SyncRun.status == STATUS_RUNNING, SyncRun.started_at < now - self._stale_after
+                SyncRun.status == STATUS_RUNNING, or_(*stale)
             ).values(status=STATUS_FAILED, finished_at=now, error_code="stale_run",
                      error_message="The run did not finish and was marked failed."))
             run = SyncRun(source_environment=SOURCE_TEST, model=model, mode=mode, status=STATUS_RUNNING,
                           started_at=now)
             s.add(run)
             try:
+                s.flush()
+                token = lease.take(s, held, run.id)
                 s.commit()
             except IntegrityError:
                 s.rollback()
                 raise SyncRefused("A sync for this model is already running.") from None
+            self._tokens[run.id] = (model, token)
             return run.id
+
+    def _finish_in(self, s: Session, run_id: int, model: str, status: str, counts: dict, code: str | None = None,
+                   message: str | None = None) -> None:
+        now = self._clock()
+        held = self._fence(s, run_id)
+        s.execute(update(SyncRun).where(SyncRun.id == run_id).values(
+            status=status, finished_at=now, error_code=code, error_message=message, **counts))
+        state = s.get(SyncState, (SOURCE_TEST, model)) or SyncState(source_environment=SOURCE_TEST, model=model)
+        state.last_attempt_at, state.last_error_code = now, code
+        if status in (STATUS_SUCCESS,):
+            state.last_success_at = now
+        s.merge(state)
+        lease.release(held)
 
     def _finish_run(self, run_id: int, model: str, status: str, counts: dict, code: str | None = None,
                     message: str | None = None) -> None:
-        now = self._clock()
         with self._sf() as s:
-            s.execute(update(SyncRun).where(SyncRun.id == run_id).values(
-                status=status, finished_at=now, error_code=code, error_message=message, **counts))
-            state = s.get(SyncState, (SOURCE_TEST, model)) or SyncState(source_environment=SOURCE_TEST, model=model)
-            state.last_attempt_at, state.last_error_code = now, code
-            if status in (STATUS_SUCCESS,):
-                state.last_success_at = now
-            s.merge(state)
+            self._finish_in(s, run_id, model, status, counts, code, message)
             s.commit()
 
     #  main entry point 
-    def sync_model(self, model: str, *, force_full: bool = False) -> SyncResult:
+    def sync_model(self, model: str, *, force_full: bool = False, reconcile: bool = False,
+                   approval: Approval | None = None) -> SyncResult:
         if model not in ALLOWED_MODELS:
             raise SyncRefused("This model is not on the read-only allowlist.")
         with self._sf() as s:
@@ -115,20 +146,24 @@ class SyncService:
                 raise ProviderError("no_approved_fields", "No fields are approved for this model yet.")
             catalog = self._provider.discover_fields(model)
             validate_approved_fields(model, fields, catalog)
-            self._store_catalog(model, catalog)
+            self._store_catalog(run_id, model, catalog)
             if mode == MODE_INCREMENTAL and not (catalog.get("write_date") and catalog["write_date"].type == "datetime"):
                 mode, wm = MODE_FULL, None  # no reliable modification timestamp: fall back to a full pass
             status = self._run_pages(run_id, model, fields, mode, wm, counts, catalog)
-            if status == STATUS_SUCCESS and model == ready_tracking.PICKING:
-                self._observe_ready()      # only after a COMPLETE successful pass: failed or partial runs never touch tracking
-            if status == STATUS_SUCCESS and model == alert_tracking.ALERT:
-                self._observe_alerts()
-            self._finish_run(run_id, model, status, counts)
+            report = None
+            if reconcile and status == STATUS_SUCCESS and mode == MODE_FULL and model in RECONCILE_MODELS:
+                report = reconciliation.inspect(self._sf, self._provider, model, run_id, counts["records_seen"],
+                                                run_id not in self._unclean, catalog,
+                                                lambda: self._heartbeat(run_id))
+            self._close_run(run_id, model, mode, status, counts, report,
+                            approval if approval is not None and approval.model == model else None)
             safe_log.log_event("sync", 20 if status == STATUS_SUCCESS else 30, "sync_finished", model=model, mode=mode,
                                run_id=run_id, status=status, pages=counts["pages_fetched"], seen=counts["records_seen"],
                                inserted=counts["records_inserted"], updated=counts["records_updated"],
                                duration_ms=safe_log.elapsed_ms(t0))
             return SyncResult(run_id, model, mode, status, **counts)
+        except LeaseLost:
+            return self._superseded(run_id, model, mode, counts)
         except ProviderError as exc:
             return self._fail(run_id, model, mode, counts, exc.code, exc.message, t0)
         except SQLAlchemyError as exc:
@@ -138,35 +173,49 @@ class SyncService:
             return self._fail(run_id, model, mode, counts, "internal_error", f"Unexpected {type(exc).__name__}.", t0,
                               safe_log.exception_type(exc))
 
-    def _observe_alerts(self) -> None:
+    def _close_run(self, run_id: int, model: str, mode: str, status: str, counts: dict, report: dict | None,
+                   approval: Approval | None) -> None:
+        """One fenced transaction: tracking, removals, run status. All of it happens, or none of it."""
         with self._sf() as s:
             try:
-                alert_tracking.observe(s, self._clock())
-                s.commit()
-            except Exception:
-                s.rollback()
-                raise
-
-    def _observe_ready(self) -> None:
-        with self._sf() as s:
-            try:
-                ready_tracking.observe(s, self._clock())
+                self._fence(s, run_id)
+                if report is not None:
+                    run = s.get(SyncRun, run_id)
+                    reconciliation.record_outcome(s, run, report, approval, self._clock())
+                    s.flush()
+                # only after a COMPLETE successful pass: failed or partial runs never touch tracking. A full pass
+                # updates only what it returned, so a record that was not returned keeps its history.
+                seen_by = run_id if mode == MODE_FULL else None
+                if status == STATUS_SUCCESS and model == ready_tracking.PICKING:
+                    ready_tracking.observe(s, self._clock(), run_id=seen_by)
+                if status == STATUS_SUCCESS and model == alert_tracking.ALERT:
+                    alert_tracking.observe(s, self._clock(), run_id=seen_by)
+                self._finish_in(s, run_id, model, status, counts)
                 s.commit()
             except Exception:
                 s.rollback()
                 raise
 
     def _fail(self, run_id, model, mode, counts, code, message, t0=None, error_type=None) -> SyncResult:
-        self._finish_run(run_id, model, STATUS_FAILED, counts, code, message)
+        try:
+            self._finish_run(run_id, model, STATUS_FAILED, counts, code, message)
+        except LeaseLost:
+            return self._superseded(run_id, model, mode, counts)
         safe_log.log_event("sync", 40, "sync_failed", model=model, mode=mode, run_id=run_id, error_code=code,
                            error_type=error_type, pages=counts["pages_fetched"], seen=counts["records_seen"],
                            inserted=counts["records_inserted"], updated=counts["records_updated"],
                            duration_ms=safe_log.elapsed_ms(t0) if t0 is not None else None)
         return SyncResult(run_id, model, mode, STATUS_FAILED, **counts, error_code=code, error_message=message)
 
-    def _store_catalog(self, model: str, catalog) -> None:
+    def _superseded(self, run_id, model, mode, counts) -> SyncResult:
+        message = "Another sync took over this model; this one stopped without writing."
+        safe_log.log_event("sync", 40, "sync_failed", model=model, mode=mode, run_id=run_id, error_code="lease_lost")
+        return SyncResult(run_id, model, mode, STATUS_FAILED, **counts, error_code="lease_lost", error_message=message)
+
+    def _store_catalog(self, run_id: int, model: str, catalog) -> None:
         now = self._clock()
         with self._sf() as s:
+            self._fence(s, run_id)
             s.execute(delete(OdooFieldCatalog).where(OdooFieldCatalog.source_environment == SOURCE_TEST,
                                                      OdooFieldCatalog.model == model))
             s.add_all(OdooFieldCatalog(source_environment=SOURCE_TEST, model=model, field_name=f.name,
@@ -188,6 +237,11 @@ class SyncService:
             page = self._provider.fetch_page(model, fields, after_id=after_id, after_write_date=after_wd,
                                              incremental=incremental, limit=self._page_size)
             counts["pages_fetched"] += 1
+            if not incremental:                  # anything but strictly ascending ids makes the pass untrustworthy
+                ids = [r["id"] for r in page.records]
+                ascending = all(a < b for a, b in zip([after_id or 0] + ids, ids))
+                if not ascending or (page.has_more and not ids):
+                    self._unclean.add(run_id)
             last_wd = last_id = None
             if page.records:
                 last = page.records[-1]
@@ -204,6 +258,7 @@ class SyncService:
                 break
         if not incremental:  # a completed full pass sets the incremental watermark
             with self._sf() as s:
+                self._fence(s, run_id)
                 st = s.get(SyncState, (SOURCE_TEST, model)) or SyncState(source_environment=SOURCE_TEST, model=model)
                 if catalog.get("write_date") and catalog["write_date"].type == "datetime":
                     st.watermark_write_date, st.watermark_id = pass_start, 0
@@ -216,6 +271,7 @@ class SyncService:
         ids = [r["id"] for r in rows]
         with self._sf() as s:
             try:
+                self._fence(s, run_id)
                 existing = set(s.scalars(select(OdooRecord.odoo_id).where(
                     OdooRecord.source_environment == SOURCE_TEST, OdooRecord.model == model,
                     OdooRecord.odoo_id.in_(ids))))

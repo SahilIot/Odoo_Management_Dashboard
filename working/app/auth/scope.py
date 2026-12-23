@@ -46,17 +46,17 @@ def scope_filter(stmt: Select, department_column, scope: DepartmentScope) -> Sel
 
 def scoped_odoo_records(scope: DepartmentScope) -> Select:
     models = scope.odoo_models()
-    stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST)
+    stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.removed_at.is_(None))
     return stmt.where(OdooRecord.model.in_(models)) if models else stmt.where(false())
 
 def scoped_receipt_records(scope: DepartmentScope) -> Select:
-    stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST)
+    stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.removed_at.is_(None))
     if not scope.allows(Department.PURCHASE):
         return stmt.where(false())
     return stmt.where(OdooRecord.model.in_(list(RECEIPT_MODELS)))
 
 def scoped_incoming_alert_records(scope: DepartmentScope) -> Select:
-    stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST)
+    stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.removed_at.is_(None))
     if not scope.allows(Department.PURCHASE):
         return stmt.where(false())
     return stmt.where(OdooRecord.model.in_(list(QUALITY_MODELS)))

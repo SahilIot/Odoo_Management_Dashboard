@@ -33,7 +33,7 @@ def main() -> int:
     cutoff = datetime.now(timezone.utc) - timedelta(hours=72)
     groups: dict = defaultdict(list)
     with sf() as session:
-        for rec in session.scalars(select(OdooRecord).where(OdooRecord.model == "stock.picking").execution_options(yield_per=2000)):
+        for rec in session.scalars(select(OdooRecord).where(OdooRecord.model == "stock.picking", OdooRecord.removed_at.is_(None)).execution_options(yield_per=2000)):
             d = rec.data or {}
             pt = d.get("picking_type_id")
             name = pt[1] if isinstance(pt, (list, tuple)) and len(pt) > 1 else "(none)"

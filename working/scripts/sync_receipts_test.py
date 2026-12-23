@@ -6,34 +6,59 @@ import getpass
 import os
 import sys
 import warnings
+from collections import Counter
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _p in (os.path.dirname(_HERE), _HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from app.auth.roles import Role  # noqa: E402
-from app.auth.scope import DepartmentScope  # noqa: E402
-from app.config import ConfigError  # noqa: E402
-from sqlalchemy import func, select  # noqa: E402
-from app.models.tracking import PickingReadyTracking  # noqa: E402
-from app.db.session import make_engine, make_session_factory  # noqa: E402
-from app.purchases import nem_delays  # noqa: E402
-from app.sync.approved_fields import (QUALITY_MODELS, RECEIPT_MODELS,  # noqa: E402
-                                      SYNC_APPROVED_FIELDS, SYNC_DOMAIN_FILTERS)
-from app.sync.odoo_provider import OdooReadOnlyProvider  # noqa: E402
-from app.sync.provider import ProviderError  # noqa: E402
-from app.sync.service import SyncRefused, SyncService  # noqa: E402
 from odoo_test_http import PINNED_BASE_URL, fetch_version  # noqa: E402
 from odoo_test_http_receipts import OdooTestHttpReceiptReader  # noqa: E402
 from run_dev_server import _Refused  # noqa: E402
-from sync_purchase_orders_test import (EXIT_FATAL, EXIT_OK, EXIT_USAGE, EXPECTED_DATABASE, DEFAULT_PAGE_SIZE,  # noqa: E402
-                                       MAX_SCRIPT_PAGE_SIZE, _ask, _CountingProvider, check_database, load_config)
-from verify_purchase_metadata_http import ACK_PHRASE, HTTP_RISK_NOTE, MAX_UID_ATTEMPTS, parse_uid  # noqa: E402
+from sqlalchemy import func, select  # noqa: E402
+from sync_purchase_orders_test import (  # noqa: E402
+    DEFAULT_PAGE_SIZE,
+    EXIT_FATAL,
+    EXIT_OK,
+    EXIT_USAGE,
+    EXPECTED_DATABASE,
+    MAX_SCRIPT_PAGE_SIZE,
+    _ask,
+    _CountingProvider,
+    check_database,
+    load_config,
+)
+from verify_purchase_metadata_http import (  # noqa: E402
+    ACK_PHRASE,
+    HTTP_RISK_NOTE,
+    MAX_UID_ATTEMPTS,
+    parse_uid,
+)
+
+from app.auth.roles import Role  # noqa: E402
+from app.auth.scope import DepartmentScope  # noqa: E402
+from app.config import ConfigError  # noqa: E402
+from app.db.session import make_engine, make_session_factory  # noqa: E402
+from app.models.sync import SyncRun
+from app.models.tracking import PickingReadyTracking  # noqa: E402
+from app.purchases import nem_delays  # noqa: E402
+from app.sync import reconcile
+from app.sync.approved_fields import (  # noqa: E402
+    QUALITY_MODELS,
+    RECEIPT_MODELS,
+    SYNC_APPROVED_FIELDS,
+    SYNC_DOMAIN_FILTERS,
+)
+from app.sync.odoo_provider import OdooReadOnlyProvider  # noqa: E402
+from app.sync.provider import ProviderError  # noqa: E402
+from app.sync.reconcile import Approval
+from app.sync.service import SyncRefused, SyncService  # noqa: E402
 
 MAX_PAGES, MAX_RECORDS = 2000, 300_000
 
 
+RECONCILE_SWITCH = "SYNC_RECONCILIATION"
 MODEL_SETS = {"receipts": RECEIPT_MODELS, "quality": QUALITY_MODELS}
 
 
@@ -53,11 +78,13 @@ def plan_lines(page_size: int, models=RECEIPT_MODELS) -> list[str]:
 
 def summarise_quality(sf, out) -> None:
     from datetime import datetime, timezone
+
     from app.models.tracking import AlertStageTracking
     from app.purchases import stage_aging
     scope = DepartmentScope.for_user(Role.ADMINISTRATOR, None)
     with sf() as session:
-        tracked = session.scalar(select(func.count()).select_from(AlertStageTracking)) or 0
+        tracked = session.scalar(select(func.count()).select_from(AlertStageTracking).where(
+            reconcile.not_removed("quality.alert", AlertStageTracking.alert_id))) or 0
         listed = stage_aging.listing(session, scope, datetime.now(timezone.utc), 1, 1).total
     print(f"Incoming Quality Alerts tracked: {tracked}; in their current stage for 72 hours or more (not Solved): {listed}", file=out)
 
@@ -71,11 +98,75 @@ def summarise_local(sf, out) -> None:
         print("A record limit was reached: some rows were not read back.", file=out)
     with sf() as session:
         from datetime import datetime, timezone
+
         from app.purchases import incoming_qc
-        tracked = session.scalar(select(func.count()).select_from(PickingReadyTracking)) or 0
-        ready = session.scalar(select(func.count()).select_from(PickingReadyTracking).where(PickingReadyTracking.last_state == "assigned")) or 0
+        tracked = session.scalar(select(func.count()).select_from(PickingReadyTracking).where(
+            reconcile.not_removed("stock.picking", PickingReadyTracking.picking_id))) or 0
+        ready = session.scalar(select(func.count()).select_from(PickingReadyTracking).where(PickingReadyTracking.last_state == "assigned",
+            reconcile.not_removed("stock.picking", PickingReadyTracking.picking_id))) or 0
         listed = incoming_qc.listing(session, scope, datetime.now(timezone.utc), 1, 1).total
     print(f"Incoming QC NEM tracked receipts: {tracked}; Ready now: {ready}; observed Ready for 48 hours or more: {listed}", file=out)
+
+
+def _approve(sf, args, input_fn, out, err) -> tuple[Approval | None, bool]:
+    if args.apply is None:
+        return None, True
+    with sf() as session:
+        run = session.get(SyncRun, args.apply)
+        model = run.model if run is not None else ""
+        report = reconcile.approved_report(session, Approval(model, args.apply)) if run is not None else None
+        if report is None or model not in MODEL_SETS[args.models]:
+            print("That report cannot be applied: it must be the newest, unblocked report for a model in --models. "
+                  "Nothing was done.", file=err)
+            return None, False
+        labelled = [i for i, label in report["items"] if label in reconcile.AUTOMATIC_LABELS]
+        unknown = {i for i, label in report["items"] if label == "unknown"}
+        if not args.unknown <= unknown:
+            print("Every id in --unknown-ids must be listed as unknown in that report. Nothing was done.", file=err)
+            return None, False
+        print(f"\nReport {args.apply} for {model}:", file=out)
+        remove_labelled = False
+        if labelled:
+            for line in reconcile.describe(session, model, report, only=set(labelled)):
+                print("  " + line, file=out)
+            if _ask(f"Type REMOVE {len(labelled)} to remove these archived or out-of-scope records: ",
+                    input_fn) != f"REMOVE {len(labelled)}":
+                print("Not confirmed. Nothing was done.", file=out)
+                return None, False
+            remove_labelled = True
+        for record_id in sorted(args.unknown):
+            for line in reconcile.describe(session, model, report, only={record_id}):
+                print("\n  " + line, file=out)
+            print("  Odoo did not return it: it may be deleted, or only hidden from the read-only user.", file=out)
+            if _ask(f"Type REMOVE UNKNOWN {record_id} to remove it: ", input_fn) != f"REMOVE UNKNOWN {record_id}":
+                print("Not confirmed. Nothing was done.", file=out)
+                return None, False
+    if not remove_labelled and not args.unknown:
+        print("That report has nothing to remove without --unknown-ids.", file=out)
+        return None, False
+    return Approval(model, args.apply, remove_labelled, args.unknown), True
+
+
+def print_reports(sf, results, out) -> None:
+    for model, result in results:
+        with sf() as session:
+            run = session.get(SyncRun, result.run_id)
+            report = run.reconcile_report if run is not None and run.reconcile_status else None
+            if report is None:
+                continue
+            counts = Counter(label for _, label in report["items"])
+            print(f"\nReconciliation report {result.run_id} for {model}: {run.reconcile_status.upper()}; cached "
+                  f"{report['cached']}, returned {report['returned']}, not returned {report['candidates']} "
+                  f"(archived {counts['archived']}, out of scope {counts['out_of_scope']}, unknown {counts['unknown']}); "
+                  f"removed {report['removed']}", file=out)
+            if report["blocked"]:
+                print(f"  Nothing can be removed from this report: {report['blocked']}", file=out)
+            if report["refused"]:
+                print(f"  The approval was NOT applied: {report['refused']}", file=out)
+            if report["large"]:
+                print("  WARNING: an unusually large share of the cache was not returned. Check before applying.", file=out)
+            for line in reconcile.describe(session, model, report):
+                print("  " + line, file=out)
 
 
 def main(argv=None, **kwargs) -> int:
@@ -94,6 +185,8 @@ def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_fac
     parser.add_argument("--execute", action="store_true", help="really contact the Odoo TEST server (default: dry run)")
     parser.add_argument("--models", choices=sorted(MODEL_SETS), default="receipts",
                         help="receipts (default): stock.picking and stock.move; quality: quality.alert.stage and quality.alert (Incoming QC NEM stage aging)")
+    parser.add_argument("--apply", type=int, metavar="REPORT", help="remove the archived and out-of-scope records listed in this report")
+    parser.add_argument("--unknown-ids", help="with --apply: also remove these unknown record ids, confirmed one by one, e.g. 12,15")
     parser.add_argument("--page-size", type=int, default=DEFAULT_PAGE_SIZE, help=f"rows per request, 1-{MAX_SCRIPT_PAGE_SIZE}")
     try:
         args = parser.parse_args(argv)
@@ -101,6 +194,16 @@ def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_fac
         return EXIT_USAGE
     if not 1 <= args.page_size <= MAX_SCRIPT_PAGE_SIZE:
         print(f"--page-size must be between 1 and {MAX_SCRIPT_PAGE_SIZE}.", file=err)
+        return EXIT_USAGE
+    args.unknown = frozenset()
+    if args.unknown_ids is not None:
+        parts = args.unknown_ids.split(",")
+        if args.apply is None or not all(x.strip().isascii() and x.strip().isdigit() and int(x) > 0 for x in parts):
+            print("--unknown-ids needs --apply and a comma-separated list of record ids.", file=err)
+            return EXIT_USAGE
+        args.unknown = frozenset(int(x) for x in parts)
+    if args.apply is not None and (os.environ if environ is None else environ).get(RECONCILE_SWITCH) != "enabled":
+        print(f"Removal is off. Set {RECONCILE_SWITCH}=enabled to use --apply. Nothing was done.", file=err)
         return EXIT_USAGE
     if not args.execute:
         for line in plan_lines(args.page_size, MODEL_SETS[args.models]):
@@ -162,6 +265,9 @@ def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_
     if _ask(f"To accept the plain-HTTP risk for the TEST server, type exactly: {ACK_PHRASE}\n> ", input_fn) != ACK_PHRASE:
         print("The risk acknowledgment did not match. Stopped: no API key was requested and nothing was sent.", file=out)
         return EXIT_FATAL
+    approval, proceed = _approve(make_session_factory(engine), args, input_fn, out, err)
+    if not proceed:
+        return EXIT_FATAL
     print("\nChecking the server (keyless version request) ...", file=out)
     try:
         version_fn()
@@ -187,8 +293,11 @@ def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_
             counting = _CountingProvider(OdooReadOnlyProvider(transport))
             service = SyncService(sf, counting, page_size=args.page_size, max_pages=MAX_PAGES, max_records=MAX_RECORDS)
             results = []
-            for model in MODEL_SETS[args.models]:            # receipts first, then their products (quality: the stage list, then the alerts)
-                result = service.sync_model(model, force_full=True)
+            models = list(MODEL_SETS[args.models])           # receipts first, then their products (quality: the stage list, then the alerts)
+            if approval is not None:                          # the approved model goes last: the others must succeed first
+                models.sort(key=lambda m: m == approval.model)
+            for model in models:
+                result = service.sync_model(model, force_full=True, reconcile=True, approval=approval)
                 results.append((model, result))
                 if result.status != "success":
                     break
@@ -209,9 +318,10 @@ def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_
                   f"(inserted {result.records_inserted}, updated {result.records_updated})  pages={result.pages_fetched}", file=out)
             if not complete and getattr(result, "error_message", None):
                 print(f"    reason: {result.error_message}", file=out)      # fixed text from the provider; never record values
+        print_reports(sf, results, out)
         (summarise_quality if args.models == "quality" else summarise_local)(sf, out)
         print("\nTransport was PLAIN HTTP, not encrypted. Revoke or rotate the API key you used.", file=out)
-        print("Records deleted in Odoo are not removed locally. Press Refresh in the dashboard to see the data.", file=out)
+        print("Records deleted in Odoo are not removed locally without your approval. Press Refresh in the dashboard to see the data.", file=out)
         return EXIT_OK if ok else EXIT_FATAL
     finally:
         secret = None  # noqa: F841

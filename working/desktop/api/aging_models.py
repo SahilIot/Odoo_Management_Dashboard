@@ -24,6 +24,7 @@ class AgingRow:
     seconds_in_stage: int
     days_in_stage: int
     link: str | None
+    verified: bool = True
 
 @dataclass(frozen=True)
 class AgingPage:
@@ -41,12 +42,14 @@ def _row(data: Any, base: str | None) -> AgingRow:
     d = _mapping(data)
     record_id, seconds, days = _need(d, "id", int), _need(d, "seconds_in_stage", int), _need(d, "days_in_stage", int)
     origin = _need(d, "entry_origin", str)
-    if not _is_id(record_id) or seconds < 0 or days < 0 or origin not in ORIGINS:
+    verified = d.get("verified", True)
+    if not _is_id(record_id) or seconds < 0 or days < 0 or origin not in ORIGINS or type(verified) is not bool:
         raise UnexpectedResponse()
     return AgingRow(id=record_id, alert=_need(d, "alert", str, optional=True), receipt=_name(d, "receipt"), supplier=_name(d, "supplier"),
                     purchase_order=_name(d, "purchase_order"), product=_name(d, "product"), stage=_need(d, "stage", str),
                     stage_entry=_need(d, "stage_entry", str), entry_origin=origin, seconds_in_stage=seconds, days_in_stage=days,
-                    link=validate_record_link(d.get("record_url"), record_id, base, ALERT_MODEL))
+                    link=validate_record_link(d.get("record_url"), record_id, base, ALERT_MODEL),
+                    verified=verified)
 
 def parse_aging_page(data: Any) -> AgingPage:
     d = _mapping(data)

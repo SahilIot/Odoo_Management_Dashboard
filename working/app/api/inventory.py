@@ -70,6 +70,7 @@ class AgingItem(BaseModel):
     entry_origin: str
     seconds_in_stage: int
     days_in_stage: int
+    verified: bool
     record_url: str | None
 
 
@@ -95,7 +96,7 @@ def incoming_stage_aging(request: Request, response: Response, page: int = Query
     base = link_base(request)
     items = [AgingItem(id=i.id, alert=i.alert, receipt=to_ref(i.receipt), supplier=to_ref(i.supplier), purchase_order=to_ref(i.purchase),
                        product=to_ref(i.product), stage=i.stage, stage_entry=_iso(i.stage_entry), entry_origin=i.entry_origin,
-                       seconds_in_stage=i.seconds_in_stage, days_in_stage=i.seconds_in_stage // 86_400, record_url=build_alert_url(base, i.id))
+                       seconds_in_stage=i.seconds_in_stage, days_in_stage=i.seconds_in_stage // 86_400, verified=i.verified, record_url=build_alert_url(base, i.id))
              for i in found.items]
     return AgingPage(title="Incoming Quality Alert - Stage Aging", min_hours=int(stage_aging.MIN_STAGE.total_seconds() // 3600), items=items,
                      total=found.total, page=page, page_size=page_size, pages=page_count(found.total, page_size), as_of=_iso(found.as_of),

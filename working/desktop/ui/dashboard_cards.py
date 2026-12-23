@@ -490,7 +490,8 @@ class CardsDashboardPage(QWidget, Themed):
         if key == "ready":
             return record.number, f"{duration_text(record.observed_seconds)} in Ready (observed)"
         if key == "aging":
-            return record.alert, f"{duration_text(record.seconds_in_stage)} in {record.stage}"
+            label = "" if record.verified else " (Unverified)"
+            return record.alert, f"{duration_text(record.seconds_in_stage)} in {record.stage}{label}"
         return record.number, f"{record.days_pending:,} day{'' if record.days_pending == 1 else 's'} pending"
 
     def _arrived(self, card: DashboardCard, data) -> None:

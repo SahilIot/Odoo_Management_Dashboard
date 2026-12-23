@@ -6,7 +6,7 @@ from typing import Any, Protocol
 
 from app.sync.approved_fields import (FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, JSON_FIELDS, SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS,
                                       SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY as ID_AND_NAME_ONLY,
-                                      SYNC_MODELS as ALLOWED_MODELS, TECHNICAL_FIELDS, restrict_json_value, restrict_relation_value)
+                                      RECONCILE_MODELS, SYNC_MODELS as ALLOWED_MODELS, TECHNICAL_FIELDS, restrict_json_value, restrict_relation_value)
 from app.sync.approved_fields import FIELD_NAME_LENGTH_LIMITS, MAX_DISPLAY_NAME_LENGTH
 from app.sync.provider import FieldInfo, Page, ProviderError
 
@@ -104,6 +104,16 @@ class OdooReadOnlyProvider:
                                   relation=meta.get("relation") or None, stored=meta.get("store"))
         return out
 
+    def lookup(self, model: str, ids: list[int], *, scoped: bool, include_inactive: bool = False) -> list[dict]:
+        if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_PAGE_SIZE or not all(_plain_int(i, 1) for i in ids):
+            raise ProviderError("bad_request", SAFE_ERROR_MESSAGES["bad_request"])
+        include_inactive = include_inactive and not scoped
+        domain, fields = lookup_shape(model, ids, scoped=scoped, include_inactive=include_inactive)
+        rows = self._call(model, "search_read", [domain], {"fields": fields, "limit": len(ids), "order": ORDER_FULL})
+        if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
+            raise ProviderError("bad_response", "Unexpected record response.")
+        return rows
+
     def fetch_page(self, model: str, fields: tuple[str, ...], *, after_id: int | None = None,
                    after_write_date: str | None = None, incremental: bool = False,
                    limit: int = 200) -> Page:
@@ -134,6 +144,30 @@ class OdooReadOnlyProvider:
         return Page(records=[restrict_relations(model, r) for r in rows[:limit]], has_more=len(rows) > limit)
 
 
+def lookup_shape(model: str, ids: list[int], *, scoped: bool, include_inactive: bool) -> tuple[list, list[str]]:
+    domain = [list(t) if isinstance(t, list) else t for t in RECEIPT_DOMAIN_FILTERS.get(model, [])] if scoped else []
+    domain.append(["id", "in", list(ids)])
+    if include_inactive:
+        domain.append(["active", "in", [True, False]])      # naming the field stops Odoo hiding archived records
+    return domain, ["id", "active"] if include_inactive else ["id"]
+
+
+def is_lookup_request(model: str, domain: Any, kwargs: dict) -> bool:
+    if model not in RECONCILE_MODELS or not isinstance(domain, list):
+        return False
+    clauses = [c for c in domain if isinstance(c, list) and len(c) == 3 and c[:2] == ["id", "in"]]
+    if len(clauses) != 1:
+        return False
+    ids = clauses[0][2]
+    if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_PAGE_SIZE or not all(_plain_int(i, 1) for i in ids):
+        return False
+    return any(domain == shape[0] and kwargs["fields"] == shape[1] and kwargs["limit"] == len(ids)
+               and kwargs["order"] == ORDER_FULL
+               for shape in (lookup_shape(model, ids, scoped=True, include_inactive=False),
+                             lookup_shape(model, ids, scoped=False, include_inactive=False),
+                             lookup_shape(model, ids, scoped=False, include_inactive=True)))
+
+
 def enforce_approved_list(model: str, fields: tuple[str, ...]) -> None:
     if not isinstance(model, str) or model not in ALLOWED_MODELS:
         raise ProviderError("model_not_allowed", SAFE_ERROR_MESSAGES["model_not_allowed"])
@@ -161,6 +195,8 @@ def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
     # search_read: one domain argument and exactly fields / limit / order.
     if len(args) != 1 or set(kwargs) != {"fields", "limit", "order"}:
         raise _bad_request()
+    if is_lookup_request(model, args[0], kwargs):
+        return
     fields, limit, order = kwargs["fields"], kwargs["limit"], kwargs["order"]
     if not isinstance(fields, list) or not fields or len(set(fields)) != len(fields):
         raise _bad_request()

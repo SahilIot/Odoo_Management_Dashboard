@@ -8,7 +8,7 @@ from app.models.auth import OUTCOMES, AuditLog
 
 ALLOWED_DETAIL_KEYS = frozenset({
     "reason", "locked", "old_role", "new_role", "old_department", "new_department", "role", "department",
-    "fields", "required", "bootstrap",
+    "fields", "required", "bootstrap", "model", "record_id", "report_id",
 })
 _FORBIDDEN_PARTS = ("password", "token", "secret", "hash", "authorization", "jwt", "bearer", "credential")
 _SAFE_TEXT = re.compile(r"[A-Za-z0-9_.,:\- ]{0,64}")
@@ -28,6 +28,7 @@ EVENT_DEPARTMENT_CHANGED = "department_changed"
 EVENT_PASSWORD_RESET = "password_reset"
 EVENT_USER_UPDATED = "user_updated"
 EVENT_ACCESS_DENIED = "access_denied"
+EVENT_RECORD_REMOVED = "record_removed"      # a cached record taken off the dashboard after approval
 
 def _clean_value(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int)):

@@ -18,7 +18,9 @@ STAGE_COLOURS = {"new": "info", "confirmed": "warning", "action proposed": "norm
 EMPTY_TEXT = "No Incoming Quality Alert has been in its current stage for 3 days or more."
 OBSERVED_NOTE = ("Only alerts that have stayed in their current stage for 3 days (72 hours) or more are listed; Solved alerts are not. The time in the "
                  "stage is counted from the moment the alert entered that stage and restarts whenever the stage changes. A time marked * comes "
-                 "from Odoo's own status time, which adds up earlier visits to the same stage, so it can be longer than the latest stay.")
+                 "from Odoo's own status time, which adds up earlier visits to the same stage, so it can be longer than the latest stay. An age labelled Unverified is as of the last successful confirmation, so it can read under 3 days.")
+UNVERIFIED = "Unverified"
+UNVERIFIED_TIP = "Unverified: the latest sync could not confirm this alert, so its age stops at the last confirmation."
 STATUS_TIP = "From Odoo's status time: it adds up all earlier visits to this stage, so the latest stay may be shorter."
 
 
@@ -42,9 +44,11 @@ class StageAgingSection(TableSection):
 
     def cells(self, o):
         from_odoo = o.entry_origin == ORIGIN_SOURCE
+        tip = " ".join(filter(None, (None if o.verified else UNVERIFIED_TIP, STATUS_TIP if from_odoo else None))) or None
         return (Cell(o.alert or DASH, REFERENCE), Cell(o.purchase_order or DASH), Cell(o.receipt or DASH), Cell(o.supplier or DASH),
                 Cell(o.product or DASH), Cell(o.stage, BADGE, STAGE_COLOURS.get(o.stage.casefold(), "neutral")), Cell(ist_datetime(o.stage_entry), STAMP),
-                Cell(duration_text(o.seconds_in_stage) + (STATUS_MARK if from_odoo else ""), FIGURE, "rose", tip=STATUS_TIP if from_odoo else None))
+                Cell(duration_text(o.seconds_in_stage) + (STATUS_MARK if from_odoo else ""), FIGURE, "rose",
+                     suffix="" if o.verified else "\n" + UNVERIFIED, tip=tip))
 
     def date_of(self, o):
         return o.stage_entry

@@ -10,6 +10,9 @@ SOURCE_TEST = "TEST"
 SOURCE_ENVIRONMENTS = (SOURCE_TEST,)
 MODE_FULL, MODE_INCREMENTAL = "full", "incremental"
 STATUS_RUNNING, STATUS_SUCCESS, STATUS_PARTIAL, STATUS_FAILED = "running", "success", "partial", "failed"
+# Why a cached record was taken off the dashboard. "unknown" is only ever set by an explicit manual removal.
+REMOVED_ARCHIVED, REMOVED_OUT_OF_SCOPE, REMOVED_UNKNOWN = "archived", "out_of_scope", "unknown"
+RECONCILE_REPORTED, RECONCILE_APPLIED, RECONCILE_BLOCKED = "reported", "applied", "blocked"
 
 class SyncRun(Base):
     __tablename__ = "sync_runs"
@@ -22,6 +25,8 @@ class SyncRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     pages_fetched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     records_seen: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reconcile_status: Mapped[str | None] = mapped_column(String(16))
+    reconcile_report: Mapped[dict | None] = mapped_column(JsonDocument)
     records_inserted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     records_updated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_code: Mapped[str | None] = mapped_column(String(64))
@@ -75,8 +80,23 @@ class OdooRecord(Base):
     first_seen_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
     last_synced_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
     last_run_id: Mapped[int | None] = mapped_column(BigIntPK, ForeignKey("sync_runs.id"))
+    removed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    removal_reason: Mapped[str | None] = mapped_column(String(16))
     __table_args__ = (
         UniqueConstraint("source_environment", "model", "odoo_id", name="uq_odoo_records_external_id"),
+        CheckConstraint("removal_reason IS NULL OR removal_reason IN ('archived','out_of_scope','unknown')",
+                        name="removal_reason_valid"),
+        CheckConstraint("(removed_at IS NULL) = (removal_reason IS NULL)", name="removal_fields_together"),
         CheckConstraint("source_environment IN ('TEST')", name="source_is_test"),
         Index("ix_odoo_records_model_write", "source_environment", "model", "odoo_write_date"),
     )
+
+
+class SyncLease(Base):
+    __tablename__ = "sync_leases"
+    source_environment: Mapped[str] = mapped_column(String(16), primary_key=True)
+    model: Mapped[str] = mapped_column(String(64), primary_key=True)
+    token: Mapped[int] = mapped_column(BigIntPK, nullable=False)
+    run_id: Mapped[int | None] = mapped_column(BigIntPK)
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    __table_args__ = (CheckConstraint("source_environment IN ('TEST')", name="source_is_test"),)

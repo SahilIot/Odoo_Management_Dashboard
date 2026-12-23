@@ -176,7 +176,11 @@ class RecordDelegate(QStyledItemDelegate):
         font = self._font(p.font(), weight="weight_semibold")
         colour = ink(state if state != "neutral" else "text")
         if progress is None:
-            self._draw_lines(p, box, [(text, font, colour)])
+            first, _, label = text.partition("\n")
+            lines = [(first, font, colour)]
+            if label:                                                    # a short qualifier under the figure
+                lines.append((label, self._font(p.font(), "font_caption", "weight_semibold"), ink("warning")))
+            self._draw_lines(p, box, lines)
             return
         self._draw_lines(p, box.adjusted(0, -4, 0, -8), [(text, font, colour)])
         track = QRectF(box.left(), box.center().y() + 9, min(84.0, box.width() - 6), 4)
