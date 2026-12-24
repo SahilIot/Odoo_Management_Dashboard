@@ -1,10 +1,27 @@
 # Password Security and Hashing Module.
+import threading
+from contextlib import contextmanager
 from argon2 import PasswordHasher
 from argon2 import exceptions as argon2_exceptions
 MIN_PASSWORD_LENGTH = 6
 MAX_PASSWORD_LENGTH = 128
 _HASHER = PasswordHasher()
 _DUMMY_HASH: str | None = None
+# Each Argon2 operation uses 64 MB, so only a few may run at once; the others wait their turn.
+MAX_CONCURRENT_HASHES = 2
+HASH_WAIT_SECONDS = 5.0
+_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_HASHES)
+
+class HashingBusy(Exception):
+   pass
+@contextmanager
+def _slot():
+    if not _SLOTS.acquire(timeout=HASH_WAIT_SECONDS):
+        raise HashingBusy
+    try:
+        yield
+    finally:
+        _SLOTS.release()
 
 class PasswordPolicyError(ValueError):
     """The message is fixed text and never contains the rejected password."""
@@ -26,14 +43,17 @@ def validate_password_policy(password: object, username: str | None = None) -> s
 
 
 def hash_password(password: str) -> str:
-    return _HASHER.hash(validate_password_policy(password))
+    validate_password_policy(password)
+    with _slot():
+        return _HASHER.hash(password)
 
 
 def verify_password(password_hash: str, password: object) -> bool:
     if not isinstance(password, str) or not isinstance(password_hash, str):
         return False
     try:
-        return bool(_HASHER.verify(password_hash, password))
+        with _slot():
+            return bool(_HASHER.verify(password_hash, password))
     except (argon2_exceptions.VerifyMismatchError, argon2_exceptions.VerificationError,
             argon2_exceptions.InvalidHashError):
         return False
@@ -49,5 +69,6 @@ def needs_rehash(password_hash: str) -> bool:
 def verify_dummy(password: object) -> None:
     global _DUMMY_HASH
     if _DUMMY_HASH is None or not _DUMMY_HASH.startswith("$argon2"):
-        _DUMMY_HASH = _HASHER.hash("dummy-password-for-timing-only")
+        with _slot():
+            _DUMMY_HASH = _HASHER.hash("dummy-password-for-timing-only")
     verify_password(_DUMMY_HASH, password if isinstance(password, str) else "")

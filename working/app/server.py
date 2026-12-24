@@ -1,5 +1,6 @@
 # Main application entry
 from __future__ import annotations
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -14,8 +15,10 @@ from app.config import assert_loopback
 from app.api import admin as admin_routes
 from app.api import auth as auth_routes
 from app.api import purchases as purchase_routes
+from app.auth import passwords
 from app.auth.tokens import DEFAULT_TTL_SECONDS
 from app.core import log as safe_log
+from app.core.http_guard import BodyLimitMiddleware, HostAllowListMiddleware, SecurityHeadersMiddleware
 from app.core.settings import DashboardSettings
 from app.db.session import make_engine
 
@@ -43,6 +46,16 @@ class _EngineHolder:
             engine, self._engine = self._engine, None
         if engine is not None:
             engine.dispose()
+
+
+# A rejected request is described briefly: never the submitted values, and never more than a small fixed size.
+_MAX_ERRORS, _MAX_LOC_PARTS, _MAX_TEXT = 10, 6, 200
+_FIELD_NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
+
+
+def _safe_error(error: dict) -> dict:
+    loc = [str(p) if _FIELD_NAME.fullmatch(str(p)) else "<omitted>" for p in error.get("loc", ())[:_MAX_LOC_PARTS]]
+    return {"loc": loc, "msg": str(error.get("msg", ""))[:_MAX_TEXT], "type": str(error.get("type", ""))[:_MAX_TEXT]}
 
 
 def _utcnow() -> datetime:
@@ -130,9 +143,13 @@ def create_app(settings: DashboardSettings, *, engine_factory: EngineFactory = m
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError):
         # Never echo the submitted input: it may contain a password.
-        errors = [{"loc": [str(p) for p in e.get("loc", ())], "msg": str(e.get("msg", "")), "type": str(e.get("type", ""))}
-                  for e in exc.errors()]
-        return JSONResponse({"detail": errors}, status_code=422)
+        return JSONResponse({"detail": [_safe_error(e) for e in exc.errors()[:_MAX_ERRORS]]}, status_code=422)
+
+    @app.exception_handler(passwords.HashingBusy)
+    async def _hashing_busy(request: Request, _exc: passwords.HashingBusy):
+        safe_log.log_event("auth", 30, "hashing_busy", method=safe_log.safe_method(request.scope.get("method")),
+                           route=safe_log.route_template(request.scope))
+        return JSONResponse({"detail": "Service unavailable"}, status_code=503)
 
     @app.exception_handler(SQLAlchemyError)
     async def _database_error(request: Request, exc: SQLAlchemyError):
@@ -140,7 +157,11 @@ def create_app(settings: DashboardSettings, *, engine_factory: EngineFactory = m
                            route=safe_log.route_template(request.scope), error_type=safe_log.exception_type(exc))
         return JSONResponse({"detail": "Service unavailable"}, status_code=503)
 
+    # The last one added runs first: headers, then request log, then Host check, then body limit.
+    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(HostAllowListMiddleware)
     app.add_middleware(RequestLogMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(auth_routes.router)
     app.include_router(admin_routes.router)
     app.include_router(purchase_routes.router)
@@ -169,5 +190,5 @@ def serve(settings: DashboardSettings) -> None:  # pragma: no cover - thin wrapp
     import uvicorn
 
     host = assert_loopback(settings.bind_host)
-    uvicorn.run(create_app(settings), host=host, port=settings.port, access_log=False,
+    uvicorn.run(create_app(settings), host=host, port=settings.port, access_log=False, server_header=False,
                 log_config=safe_log.uvicorn_log_config())

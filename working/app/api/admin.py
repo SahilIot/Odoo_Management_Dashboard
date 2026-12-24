@@ -1,7 +1,7 @@
 # FAST API Admin API Router for managing users and viewing departments.
 from __future__ import annotations
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy.orm import Session
 from app.api.deps import deny, get_now, get_session, require_admin
 from app.api.schemas import CreateUserRequest, DepartmentOut, UpdateUserRequest, UserOut, user_out
@@ -10,6 +10,7 @@ from app.auth.service import Conflict, NotFound, PermissionDenied, Principal, Va
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 _NO_STORE = {"Cache-Control": "no-store"}
+_MAX_DB_INT = 2**63 - 1                    # the largest number a PostgreSQL BIGINT can hold
 
 # Error -handling function.
 def _http(exc: Exception) -> HTTPException:
@@ -23,7 +24,7 @@ def _http(exc: Exception) -> HTTPException:
 
 
 @router.get("/users", response_model=list[UserOut])
-def list_users(response: Response, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+def list_users(response: Response, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=_MAX_DB_INT),
                actor: Principal = Depends(require_admin), session: Session = Depends(get_session),
                now: datetime = Depends(get_now)) -> list[UserOut]:
     response.headers.update(_NO_STORE)
@@ -44,8 +45,9 @@ def create_user(body: CreateUserRequest, response: Response, actor: Principal = 
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)
-def update_user(user_id: int, body: UpdateUserRequest, response: Response, actor: Principal = Depends(require_admin),
-                session: Session = Depends(get_session), now: datetime = Depends(get_now)) -> UserOut:
+def update_user(body: UpdateUserRequest, response: Response, user_id: int = Path(ge=1, le=_MAX_DB_INT),
+                actor: Principal = Depends(require_admin), session: Session = Depends(get_session),
+                now: datetime = Depends(get_now)) -> UserOut:
     response.headers.update(_NO_STORE)
     changes = body.changes()
     if "role" in changes:
