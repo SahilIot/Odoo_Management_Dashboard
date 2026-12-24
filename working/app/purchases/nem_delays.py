@@ -1,4 +1,4 @@
-# PO Receipts NEM - Delayed Orders.
+# PO Receipts - Delayed Orders (NEM and NEI).
 from __future__ import annotations
 from typing import Sequence
 from fastapi import Request
@@ -9,17 +9,19 @@ from app.purchases.list_cache import ReceiptList, ReceiptListCache, app_cache
 from app.purchases.receipts import Receipt, to_receipt
 from app.sync import receipt_cache
 
-OPERATION_TYPE = "PO Receipts NEM"
+# The exact operation type name of each company's PO receipts, and the label shown for it.
+COMPANY_BY_OPERATION_TYPE = {"PO Receipts NEM": "NEM", "PO Receipts NEI": "NEI"}
 REQUIRED_STATE = "assigned"                # Odoo state "assigned" is shown as Ready; every other state is excluded
 MIN_DELAY_COUNT = 5                        # "5 or greater": a count of exactly 5 is included
 
-def is_nem_type(picking_type: tuple[int, str] | None) -> bool:
+def company_of(picking_type: tuple[int, str] | None) -> str | None:
+    """"NEM" or "NEI" for that company's PO receipts operation type; ``None`` for every other type."""
     if picking_type is None:
-        return False
-    return picking_type[1].rsplit(": ", 1)[-1].strip() == OPERATION_TYPE
+        return None
+    return COMPANY_BY_OPERATION_TYPE.get(picking_type[1].rsplit(": ", 1)[-1].strip())
 
 def is_listed(r: Receipt) -> bool:
-    return r.delay_count >= MIN_DELAY_COUNT and r.state == REQUIRED_STATE and is_nem_type(r.picking_type)
+    return r.delay_count >= MIN_DELAY_COUNT and r.state == REQUIRED_STATE and company_of(r.picking_type) is not None
 
 def load(session: Session, scope: DepartmentScope) -> ReceiptList:
     # The database drops rows that can never be listed; ``is_listed`` below still decides.

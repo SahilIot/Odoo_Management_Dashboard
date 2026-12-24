@@ -5,14 +5,14 @@ from desktop.ui.formatting import IST, parse_utc
 from desktop.ui.table_section import ANY, DASH, LINK_COLUMN_WIDTH, SERVICE_ORDER, TableSection
 from desktop.ui.record_table import BADGE, FIGURE, REFERENCE, STAMP, Cell, Column
 
-HEADING = "PO Receipt NEM — Delayed Orders"
+HEADING = "PO Receipt — Delayed Orders"
 PAGE_SIZE = 25
-COLUMNS = (Column("Receipt / Order", 1.0, 116), Column("Supplier", 1.7, 120), Column("Delay Count", 0.4, 84), Column("Receipt status", 0.6, 92),
-           Column("Scheduled date", 0.6, 100), Column("Purchase order", 0.7, 84), Column("Responsible", 1.0, 90),
+COLUMNS = (Column("Receipt / Order", 1.0, 116), Column("Company", 0.3, 76, fixed=True), Column("Supplier", 1.7, 120), Column("Delay Count", 0.4, 84), Column("Receipt status", 0.6, 92),
+           Column("Scheduled date", 0.6, 100), Column("Purchase order", 0.7, 84), Column("Responsible", 0.9, 96),
            Column("Open in Odoo", 0, LINK_COLUMN_WIDTH, fixed=True))
 HEADERS = tuple(c.title for c in COLUMNS)
 OPEN_COLUMN = len(HEADERS) - 1
-EMPTY_TEXT = "No Ready PO Receipts NEM receipt has a Delay Count of 5 or more."
+EMPTY_TEXT = "No Ready NEM or NEI PO receipt has a Delay Count of 5 or more."
 
 
 def ist_date(iso_utc: str | None) -> str:
@@ -23,9 +23,10 @@ def ist_date(iso_utc: str | None) -> str:
 
 class NemDelaysSection(TableSection):
     OBJECT_NAME = "nem_delays_section"
-    NAME, HEADING, DESCRIPTION, REFRESH_NAME = "nem", HEADING, "PO Receipt NEM delayed orders", "Refresh delayed orders"
+    NAME, HEADING, DESCRIPTION, REFRESH_NAME = "nem", HEADING, "PO Receipt delayed orders", "Refresh delayed orders"
     COLUMNS, EMPTY_TEXT = COLUMNS, EMPTY_TEXT
     SEARCH_HINT = "Search receipt, order, supplier or person"
+    STATUS_FILTER = ("Company", ((ANY, "All companies"), ("NEM", "NEM"), ("NEI", "NEI")))
     DATE_FILTER = ("Scheduled date", ((ANY, "Any scheduled date"), ("past", "Scheduled before today"), ("ahead", "Scheduled today or later")))
     ORDERS = ((SERVICE_ORDER, "Highest Delay Count first"), ("low", "Lowest Delay Count first"), ("early", "Earliest scheduled date"),
               ("late", "Latest scheduled date"), ("reference", "Receipt number A to Z"))
@@ -40,9 +41,12 @@ class NemDelaysSection(TableSection):
         return f"{data.total:,} matching receipt(s)"
 
     def cells(self, o):
-        return (Cell(o.number or "No number", REFERENCE), Cell(o.supplier or "No supplier"), Cell(f"{o.delay_count:,}", FIGURE, "coral"),
+        return (Cell(o.number or "No number", REFERENCE), Cell(o.company), Cell(o.supplier or "No supplier"), Cell(f"{o.delay_count:,}", FIGURE, "coral"),
                 Cell(o.state_label, BADGE, "info"), Cell(ist_date(o.scheduled_date), STAMP), Cell(o.purchase_order or DASH),
                 Cell(o.responsible or "Not assigned"))
+
+    def status_of(self, o):
+        return o.company
 
     def date_of(self, o):
         return o.scheduled_date

@@ -28,7 +28,7 @@ from desktop.workers import TaskRunner
 Tokens = Mapping[str, object]
 
 HOME_TITLE = "Odoo Dashboard"
-NEM_TITLE = "PO Receipt NEM — Delayed Orders"
+NEM_TITLE = "PO Receipt — Delayed Orders"
 READY_TITLE = "Incoming QC NEM — Ready Receipts"
 AGING_TITLE = "Incoming Quality Alert — Stage Aging"
 NEM_CAPTION = "Delay Count of 5 or more"

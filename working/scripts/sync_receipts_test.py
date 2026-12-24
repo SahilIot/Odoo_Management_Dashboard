@@ -93,7 +93,7 @@ def summarise_local(sf, out) -> None:
     scope = DepartmentScope.for_user(Role.ADMINISTRATOR, None)
     with sf() as session:
         found = nem_delays.load(session, scope)
-    print(f"PO Receipts NEM, Ready, Delay Count >= {nem_delays.MIN_DELAY_COUNT} (as the dashboard lists them): {len(found.receipts)}", file=out)
+    print(f"PO Receipts NEM and NEI, Ready, Delay Count >= {nem_delays.MIN_DELAY_COUNT} (as the dashboard lists them): {len(found.receipts)}", file=out)
     if found.truncated:
         print("A record limit was reached: some rows were not read back.", file=out)
     with sf() as session:

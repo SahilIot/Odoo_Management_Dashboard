@@ -1,4 +1,4 @@
-# Purchase Receipt API router .-> NEM DELAYED ORDERS and GR PENDING 3+ DAYS.
+# Purchase Receipt API router .-> DELAYED ORDERS (NEM and NEI) and GR PENDING 3+ DAYS.
 from __future__ import annotations
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -17,6 +17,7 @@ router = APIRouter(prefix="/receipts", tags=["purchase-receipts"])
 class NemItem(BaseModel):
     id: int
     number: str | None
+    company: str
     supplier: Ref | None
     delay_count: int
     state: str | None
@@ -71,12 +72,12 @@ def nem_delayed(request: Request, response: Response, page: int = Query(1, ge=1,
     response.headers.update(NO_STORE)
     found = cache.get(session, principal.scope, now)
     base = link_base(request)
-    items = [NemItem(id=r.id, number=r.number, supplier=to_ref(r.supplier), delay_count=r.delay_count, state=r.state,
+    items = [NemItem(id=r.id, number=r.number, company=nem_delays.company_of(r.picking_type), supplier=to_ref(r.supplier), delay_count=r.delay_count, state=r.state,
                      state_label=rc.STATE_LABELS.get(r.state, "Other" if r.state else "No status"),
                      scheduled_date=rc._iso(r.scheduled), purchase_order=to_ref(r.purchase), responsible=to_ref(r.responsible),
                      record_url=build_receipt_url(base, r.id)) for r in nem_delays.page_of(found.receipts, page, page_size)]
     total = len(found.receipts)
-    return NemPage(title="PO Receipt NEM - Delayed Orders", min_delay_count=nem_delays.MIN_DELAY_COUNT, items=items, total=total, page=page,
+    return NemPage(title="PO Receipt - Delayed Orders", min_delay_count=nem_delays.MIN_DELAY_COUNT, items=items, total=total, page=page,
                    page_size=page_size, pages=page_count(total, page_size), as_of=rc._iso(found.as_of), truncated=found.truncated,
                    link=link_info(base))
 

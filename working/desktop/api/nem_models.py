@@ -7,11 +7,13 @@ from desktop.api.models import _mapping, _need
 from desktop.api.purchase_models import LinkInfo, RECEIPT_MODEL, _count, _is_id, _name, parse_link_info, validate_record_link
 
 MAX_ITEMS = 100
+COMPANIES = ("NEM", "NEI")
 
 @dataclass(frozen=True)
 class NemRow:
     id: int
     number: str | None
+    company: str
     supplier: str | None
     delay_count: int
     state: str | None
@@ -36,10 +38,10 @@ class NemPage:
 
 def _row(data: Any, base: str | None) -> NemRow:
     d = _mapping(data)
-    record_id, count = _need(d, "id", int), _need(d, "delay_count", int)
-    if not _is_id(record_id) or count < 0:
+    record_id, count, company = _need(d, "id", int), _need(d, "delay_count", int), _need(d, "company", str)
+    if not _is_id(record_id) or count < 0 or company not in COMPANIES:
         raise UnexpectedResponse()
-    return NemRow(id=record_id, number=_need(d, "number", str, optional=True), supplier=_name(d, "supplier"), delay_count=count,
+    return NemRow(id=record_id, number=_need(d, "number", str, optional=True), company=company, supplier=_name(d, "supplier"), delay_count=count,
                   state=_need(d, "state", str, optional=True), state_label=_need(d, "state_label", str),
                   scheduled_date=_need(d, "scheduled_date", str, optional=True), purchase_order=_name(d, "purchase_order"),
                   responsible=_name(d, "responsible"), link=validate_record_link(d.get("record_url"), record_id, base, RECEIPT_MODEL))
