@@ -26,13 +26,12 @@ class NemDelaysSection(TableSection):
     NAME, HEADING, DESCRIPTION, REFRESH_NAME = "nem", HEADING, "PO Receipt delayed orders", "Refresh delayed orders"
     COLUMNS, EMPTY_TEXT = COLUMNS, EMPTY_TEXT
     SEARCH_HINT = "Search receipt, order, supplier or person"
-    STATUS_FILTER = ("Company", ((ANY, "All companies"), ("NEM", "NEM"), ("NEI", "NEI")))
     DATE_FILTER = ("Scheduled date", ((ANY, "Any scheduled date"), ("past", "Scheduled before today"), ("ahead", "Scheduled today or later")))
     ORDERS = ((SERVICE_ORDER, "Highest Delay Count first"), ("low", "Lowest Delay Count first"), ("early", "Earliest scheduled date"),
               ("late", "Latest scheduled date"), ("reference", "Receipt number A to Z"))
 
-    def fetch(self, page, page_size):
-        return self._api.list_nem_delays(page=page, page_size=page_size)
+    def fetch(self, page, page_size, company):
+        return self._api.list_nem_delays(page=page, page_size=page_size, company=company)
 
     def page_size(self):
         return PAGE_SIZE
@@ -44,9 +43,6 @@ class NemDelaysSection(TableSection):
         return (Cell(o.number or "No number", REFERENCE), Cell(o.company), Cell(o.supplier or "No supplier"), Cell(f"{o.delay_count:,}", FIGURE, "coral"),
                 Cell(o.state_label, BADGE, "info"), Cell(ist_date(o.scheduled_date), STAMP), Cell(o.purchase_order or DASH),
                 Cell(o.responsible or "Not assigned"))
-
-    def status_of(self, o):
-        return o.company
 
     def date_of(self, o):
         return o.scheduled_date

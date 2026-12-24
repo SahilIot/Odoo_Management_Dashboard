@@ -136,25 +136,42 @@ class ApiClient:
     def list_departments(self) -> list[models.DepartmentRow]:
         return models.parse_list(self._request("GET", "/admin/departments"), models.parse_department_row)
 
-    #  PO Receipt NEM - Delayed Orders (read-only) 
-    def list_nem_delays(self, *, page: int = 1, page_size: int = 25) -> nem_models.NemPage:
-        if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
+    #  the four lists (read-only)
+    @staticmethod
+    def _list_params(page: int, page_size: int, company: str | None) -> dict:
+        if company is None:                                   # both companies
+            return {"page": page, "page_size": page_size}
+        if company not in nem_models.COMPANIES:
             raise RejectedRequest()
-        return nem_models.parse_nem_page(self._request("GET", "/purchases/receipts/nem-delayed", params={"page": page, "page_size": page_size}))
+        return {"page": page, "page_size": page_size, "company": company}
 
-    def list_gr_pending(self, *, page: int = 1, page_size: int = 25) -> gr_models.GrPage:
+    def list_nem_delays(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> nem_models.NemPage:
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
             raise RejectedRequest()
-        return gr_models.parse_gr_page(self._request("GET", "/purchases/receipts/gr-pending", params={"page": page, "page_size": page_size}))
+        params = self._list_params(page, page_size, company)
+        return nem_models.parse_nem_page(self._request("GET", "/purchases/receipts/nem-delayed", params=params))
 
-    def list_incoming_qc_aging(self, *, page: int = 1, page_size: int = 25) -> aging_models.AgingPage:
+    def list_gr_pending(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> gr_models.GrPage:
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
             raise RejectedRequest()
+        params = self._list_params(page, page_size, company)
+        return gr_models.parse_gr_page(self._request("GET", "/purchases/receipts/gr-pending", params=params))
+
+    def list_incoming_qc_aging(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> aging_models.AgingPage:
+        if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
+            raise RejectedRequest()
+        params = self._list_params(page, page_size, company)
         return aging_models.parse_aging_page(
-            self._request("GET", "/purchases/incoming-qc-nem/stage-aging", params={"page": page, "page_size": page_size}))
+            self._request("GET", "/purchases/incoming-qc-nem/stage-aging", params=params))
 
-    def list_incoming_qc_ready(self, *, page: int = 1, page_size: int = 25) -> incoming_models.IncomingPage:
+    def list_incoming_qc_ready(self, *, page: int = 1, page_size: int = 25, company: str | None = None,
+                               history: str | None = None) -> incoming_models.IncomingPage:
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
             raise RejectedRequest()
+        if history not in (None, "verified", "unverified"):
+            raise RejectedRequest()
+        params = self._list_params(page, page_size, company)
+        if history is not None:
+            params["history"] = history
         return incoming_models.parse_incoming_page(
-            self._request("GET", "/purchases/incoming-qc-nem/ready", params={"page": page, "page_size": page_size}))
+            self._request("GET", "/purchases/incoming-qc-nem/ready", params=params))

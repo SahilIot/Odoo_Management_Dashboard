@@ -8,14 +8,17 @@ from app.sync.reconcile import not_removed
 from app.auth.roles import Department
 from app.auth.scope import DepartmentScope, scoped_receipt_records
 from app.models.sync import SOURCE_TEST, OdooRecord
-from app.models.tracking import READY_STATE, PickingReadyTracking
+from app.models.tracking import ORIGIN_BASELINE, ORIGIN_SOURCE_HISTORY, ORIGIN_TRANSITION, READY_STATE, WAITING_STATES, PickingReadyTracking
 from app.purchases import rules
 from app.purchases.receipts import _text
 from app.sync import receipt_cache
-from app.sync.approved_fields import TRACKED_OPERATION_TYPE
+from app.sync.approved_fields import TRACKED_OPERATION_COMPANIES
 
-MIN_READY = timedelta(hours=48)          # "48 hours or more": exactly 48 hours qualifies
+MIN_READY = timedelta(hours=48)          # "more than 48 hours": exactly 48 hours does not qualify
 MAX_PRODUCTS_SHOWN = 3
+# Two separate views. VERIFIED: the source history shows Waiting -> Ready and its time, more than 48 hours ago.
+# UNVERIFIED: every other Ready receipt. Its real Ready time is unknown, so it gets no time and no duration.
+VERIFIED, UNVERIFIED = "verified", "unverified"
 
 @dataclass(frozen=True)
 class IncomingItem:
@@ -26,11 +29,13 @@ class IncomingItem:
     purchase: tuple[int, str] | None
     products: tuple[str, ...]
     product_count: int
-    ready_since: datetime
-    observed_seconds: int
+    ready_since: datetime | None
+    observed_seconds: int | None
     ready_origin: str
     reached_48h: bool
     scheduled: datetime | None
+    waiting_since: datetime | None
+    company: str
 
 
 @dataclass(frozen=True)
@@ -39,6 +44,7 @@ class IncomingPage:
     total: int
     reached_total: int
     as_of: datetime | None
+    unverified_total: int = 0
 
 def _products(session: Session, scope: DepartmentScope, ids: list[int]) -> dict[int, list[str]]:
     out: dict[int, list[str]] = {i: [] for i in ids}
@@ -54,17 +60,22 @@ def _products(session: Session, scope: DepartmentScope, ids: list[int]) -> dict[
     return out
 
 
-def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int) -> IncomingPage:
+def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
+            company: str | None = None, history: str = VERIFIED) -> IncomingPage:
     if not scope.allows(Department.PURCHASE):
         return IncomingPage((), 0, 0, None)
     now = rules.as_utc(now)
     T = PickingReadyTracking
-    where = (T.source_environment == SOURCE_TEST, T.last_state == READY_STATE, T.ready_since.is_not(None),
-             or_(T.operation_type == TRACKED_OPERATION_TYPE, T.operation_type.like("%: " + TRACKED_OPERATION_TYPE)),
+    names = [name for name, code in TRACKED_OPERATION_COMPANIES.items() if company in (None, code)]
+    ready = (T.source_environment == SOURCE_TEST, T.last_state == READY_STATE, T.ready_since.is_not(None),
+             or_(*(c for name in names for c in (T.operation_type == name, T.operation_type.like("%: " + name)))),
              not_removed(receipt_cache.PICKING, T.picking_id))
-    total = session.scalar(select(func.count()).select_from(T).where(*where)) or 0
-    reached = session.scalar(select(func.count()).select_from(T).where(*where, T.ready_since <= now - MIN_READY)) or 0
-    rows = list(session.scalars(select(T).where(*where).order_by(T.ready_since, T.picking_id).limit(page_size).offset((page - 1) * page_size)))
+    views = {VERIFIED: ready + (T.ready_origin == ORIGIN_SOURCE_HISTORY, T.ready_from_state.in_(WAITING_STATES),
+                                T.ready_since < now - MIN_READY),
+             UNVERIFIED: ready + (T.ready_origin.in_((ORIGIN_BASELINE, ORIGIN_TRANSITION)),)}
+    totals = {key: session.scalar(select(func.count()).select_from(T).where(*where)) or 0 for key, where in views.items()}
+    order = (T.ready_since, T.picking_id) if history == VERIFIED else (T.picking_id,)
+    rows = list(session.scalars(select(T).where(*views[history]).order_by(*order).limit(page_size).offset((page - 1) * page_size)))
     ids = [r.picking_id for r in rows]
     cached = {}
     if ids:
@@ -75,9 +86,12 @@ def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, 
     for r in rows:
         d = cached.get(r.picking_id, {})
         names = products.get(r.picking_id, [])
+        since = r.ready_since if r.ready_origin == ORIGIN_SOURCE_HISTORY else None
         items.append(IncomingItem(
             id=r.picking_id, number=_text(d.get("name")), origin=_text(d.get("origin")), supplier=rules.relation_pair(d.get("partner_id")),
             purchase=rules.relation_pair(d.get("purchase_id")), products=tuple(names[:MAX_PRODUCTS_SHOWN]), product_count=len(names),
-            ready_since=r.ready_since, observed_seconds=max(0, int((now - r.ready_since).total_seconds())), ready_origin=r.ready_origin or "", reached_48h=now - r.ready_since >= MIN_READY,
-            scheduled=rules.parse_odoo_datetime(d.get("scheduled_date"))))
-    return IncomingPage(tuple(items), total, reached, receipt_cache.receipt_as_of(session, scope))
+            ready_since=since, observed_seconds=None if since is None else max(0, int((now - since).total_seconds())),
+            ready_origin=r.ready_origin or "", reached_48h=since is not None and now - since > MIN_READY,
+            scheduled=rules.parse_odoo_datetime(d.get("scheduled_date")), waiting_since=r.waiting_since,
+            company=TRACKED_OPERATION_COMPANIES[r.operation_type.rsplit(": ", 1)[-1]]))
+    return IncomingPage(tuple(items), totals[history], totals[VERIFIED], receipt_cache.receipt_as_of(session, scope), totals[UNVERIFIED])

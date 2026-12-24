@@ -1,4 +1,4 @@
-# GR ENtries- Pending 3+ days
+# GR Entries - Pending 3+ days (NEM and NEI)
 from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -10,13 +10,21 @@ from app.purchases import rules
 from app.purchases.list_cache import ReceiptList, ReceiptListCache, app_cache
 from app.purchases.receipts import _text
 from app.sync import receipt_cache
-from app.sync.approved_fields import GR_OPERATION_TYPE
+from app.sync.approved_fields import GR_OPERATION_COMPANIES
 
 MIN_AGE = timedelta(hours=72)
 PENDING_STATES = ("draft", "waiting", "confirmed", "assigned")
 
+_COMPANY_BY_TYPE = {name.casefold(): company for name, company in GR_OPERATION_COMPANIES.items()}
+
+
+def company_of(picking_type: tuple[int, str] | None) -> str | None:
+    if picking_type is None:
+        return None
+    return _COMPANY_BY_TYPE.get(picking_type[1].rsplit(": ", 1)[-1].strip().casefold())
+
 def is_gr_type(picking_type: tuple[int, str] | None) -> bool:
-    return picking_type is not None and picking_type[1].rsplit(": ", 1)[-1].strip().casefold() == GR_OPERATION_TYPE.casefold()
+    return company_of(picking_type) is not None
 
 utc = rules.as_utc
 
@@ -30,6 +38,7 @@ class GrEntry:
     supplier: tuple[int, str] | None
     source: tuple[int, str] | None
     destination: tuple[int, str] | None
+    company: str
 
 
 def to_gr(row) -> GrEntry | None:
@@ -41,7 +50,8 @@ def to_gr(row) -> GrEntry | None:
         return None
     return GrEntry(id=row.odoo_id, number=_text(d.get("name")), state=state, created=created, purchase=rules.relation_pair(d.get("purchase_id")),
                    supplier=rules.relation_pair(d.get("partner_id")), source=rules.relation_pair(d.get("location_id")),
-                   destination=rules.relation_pair(d.get("location_dest_id")))
+                   destination=rules.relation_pair(d.get("location_dest_id")),
+                   company=company_of(rules.relation_pair(d.get("picking_type_id"))))
 
 
 def age_of(r: GrEntry, now: datetime) -> timedelta:
@@ -69,8 +79,9 @@ def get_gr_cache(request: Request) -> ReceiptListCache:
     return app_cache(request, "purchase_gr_cache", load)
 
 
-def listing(cache: ReceiptListCache, session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int) -> GrPage:
+def listing(cache: ReceiptListCache, session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
+            company: str | None = None) -> GrPage:
     found = cache.get(session, scope, now)
-    eligible = [r for r in found.receipts if age_of(r, now) >= MIN_AGE]
+    eligible = [r for r in found.receipts if age_of(r, now) >= MIN_AGE and company in (None, r.company)]
     start = (page - 1) * page_size
     return GrPage(tuple(eligible[start:start + page_size]), len(eligible), found.truncated, found.as_of)

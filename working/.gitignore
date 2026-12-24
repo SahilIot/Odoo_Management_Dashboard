@@ -9,3 +9,12 @@ cache_data/
 .backups/
 .releases/
 tests/
+.env.*
+!.env.example
+*.dump
+*.sql
+*.db
+*.bak
+*.tmp
+.coverage
+.ruff_cache/

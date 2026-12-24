@@ -29,6 +29,8 @@ NOTHING_FOUND_TEXT = "No record matches this search or filter."
 INCOMPLETE_TEXT = "The list is too long to search completely; only the first {count:,} records were searched."
 FETCH_SIZE, MAX_FETCHES = 100, 50
 ANY, SERVICE_ORDER = "any", "service"
+COMPANY_OPTIONS = ((ANY, "All companies"), ("NEM", "NEM"), ("NEI", "NEI"))
+NO_COMPANY_TEXT = "No {company} record is listed in this section. Choose All companies to see every record."
 RECENT_DATES = ((ANY, "Any date"), ("7", "Last 7 days"), ("30", "Last 30 days"), ("older", "Older than 30 days"))
 
 
@@ -84,6 +86,8 @@ class View:
     status: str = ANY
     dates: str = ANY
     order: str = SERVICE_ORDER
+    company: str = ANY                                  # asked of the service, which filters, counts and pages by it
+    group: str = ANY                                    # likewise: which of a section's separate lists (ANY is the usual one)
 
     @property
     def narrows(self) -> bool:
@@ -164,6 +168,7 @@ class TableSection(QWidget, Themed):
     LINK_MODEL = RECEIPT_MODEL
     SEARCH_HINT = "Search reference, order or supplier"
     STATUS_FILTER: tuple[str, tuple[tuple[str, str], ...]] | None = None     # (name, options); each option key is what ``status_of`` returns
+    GROUP_FILTER: tuple[str, tuple[tuple[str, str], ...]] | None = None      # (name, options); answered by the service, see View.group
     DATE_FILTER: tuple[str, tuple[tuple[str, str], ...]] | None = None
     ORDERS: tuple[tuple[str, str], ...] = ()                                 # the first one is the service's own order
 
@@ -266,7 +271,7 @@ class TableSection(QWidget, Themed):
         return label
 
     # what a subclass provides 
-    def fetch(self, page: int, page_size: int) -> Any:                         # runs on a worker thread
+    def fetch(self, page: int, page_size: int, company: str | None) -> Any:                         # runs on a worker thread
         raise NotImplementedError
 
     def page_size(self) -> int:
@@ -313,7 +318,11 @@ class TableSection(QWidget, Themed):
     def apply_view(self, view: View) -> None:
         if view == self.view or not self.connected:
             return
+        changed_list = view.company != self.view.company or view.group != self.view.group
         self.view, self.page = view, 1
+        if changed_list:                                 # the records held belong to the previous company or list choice
+            self._everything = None
+            self.table.setRowCount(0)
         if self._everything is not None and not self.loading:
             self._show_view()
         else:
@@ -323,6 +332,7 @@ class TableSection(QWidget, Themed):
     def _request(self) -> None:
         self._generation += 1
         generation, page, size, everything = self._generation, self.page, self.page_size(), self.view.active
+        company = None if self.view.company == ANY else self.view.company
         self.loading = True
         self.requests_started += 1
         self.refresh_button.setEnabled(False)
@@ -331,17 +341,17 @@ class TableSection(QWidget, Themed):
             self.notice.clear()
             self.table.hide()
             self.skeleton.start()
-        self._runner.submit(self._fetch_everything if everything else lambda: (self.fetch(page, size), None, True),
+        self._runner.submit((lambda: self._fetch_everything(company)) if everything else lambda: (self.fetch(page, size, company), None, True),
                             lambda result: self._ok(generation, *result), lambda exc: self._failed(generation, exc))
 
-    def _fetch_everything(self) -> tuple[Any, tuple, bool]:
+    def _fetch_everything(self, company: str | None) -> tuple[Any, tuple, bool]:
       
-        first = data = self.fetch(1, FETCH_SIZE)
+        first = data = self.fetch(1, FETCH_SIZE, company)
         found = {record.id: record for record in first.items}
         page = 1
         while page < data.pages and page < MAX_FETCHES:
             page += 1
-            data = self.fetch(page, FETCH_SIZE)
+            data = self.fetch(page, FETCH_SIZE, company)
             for record in data.items:
                 found.setdefault(record.id, record)
         return first, tuple(found.values()), page >= data.pages
@@ -428,9 +438,11 @@ class TableSection(QWidget, Themed):
         self.table.setVisible(bool(self.rows))
         self.footer.show()
         prefix = f"Showing {self.shown_total:,} of {self.total:,}  ·  " if self.view.narrows else ""
+        if self.view.company != ANY:
+            prefix = f"{self.view.company} only  ·  " + prefix
         self.count_label.setText(prefix + self.count_text(data) + (f"  ·  {as_of_text(data.as_of)}" if data.as_of else ""))
         if not self.rows:
-            self.notice.show_message("nothing", NOTHING_FOUND_TEXT) if self.view.narrows and self.total else self.notice.show_message("empty", self.EMPTY_TEXT)
+            self.notice.show_message("nothing", NOTHING_FOUND_TEXT) if self.view.narrows and self.total else self.notice.show_message("empty", self._empty_text())
         elif self.link_base is None:
             self.notice.show_message("notice", NO_BASE_TEXT)                   # say why no row has a link, instead of showing nothing
         elif self.view.active and not self._complete:
@@ -444,6 +456,10 @@ class TableSection(QWidget, Themed):
         self.prev_button.setEnabled(self.page > 1)
         self.next_button.setEnabled(self.page < self.pages)
         self.updated.emit()
+
+    def _empty_text(self) -> str:
+        company = self.view.company
+        return self.EMPTY_TEXT if company == ANY else NO_COMPANY_TEXT.format(company=company)
 
     def _link_cell(self, record: Any) -> Cell | QTableWidgetItem:
         if record.link is not None:

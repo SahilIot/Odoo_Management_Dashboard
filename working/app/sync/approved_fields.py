@@ -21,12 +21,19 @@ RECEIPT_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {
                    "purchase_line_id": "purchase.order.line"},
 }
 TRACKED_OPERATION_TYPE = "Incoming QC NEM"
+# Operation types whose Ready receipts are tracked, with the company each one belongs to.
+TRACKED_OPERATION_COMPANIES = {TRACKED_OPERATION_TYPE: "NEM", "Incoming QC NEI": "NEI"}
+NEI_OPERATION_TYPE = "Incoming QC NEI"
 GR_OPERATION_TYPE = "PO RETURNS (GR) NEM"
+NEI_GR_OPERATION_TYPE = "PO RETURNS (GR) NEI"
+GR_OPERATION_COMPANIES = {GR_OPERATION_TYPE: "NEM", NEI_GR_OPERATION_TYPE: "NEI"}
 RECEIPT_DOMAIN_FILTERS: dict[str, list] = {
-    "stock.picking": ["|", "|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
-                      ["picking_type_id.name", "=", GR_OPERATION_TYPE]],
-    "stock.move": ["|", ["picking_id.picking_type_code", "=", "incoming"],
-                   ["picking_id.picking_type_id.name", "=", TRACKED_OPERATION_TYPE]],
+    "stock.picking": ["|", "|", "|", "|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
+                      ["picking_type_id.name", "=", NEI_OPERATION_TYPE],
+                      ["picking_type_id.name", "=", GR_OPERATION_TYPE], ["picking_type_id.name", "=", NEI_GR_OPERATION_TYPE]],
+    "stock.move": ["|", "|", ["picking_id.picking_type_code", "=", "incoming"],
+                   ["picking_id.picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
+                   ["picking_id.picking_type_id.name", "=", NEI_OPERATION_TYPE]],
 }
 QUALITY_MODELS: tuple[str, ...] = ("quality.alert.stage", "quality.alert")
 QUALITY_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -37,8 +44,11 @@ QUALITY_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {
 QUALITY_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {"quality.alert": {"stage_id": "quality.alert.stage", "picking_id": "stock.picking", "product_id": "product.product",
                       "team_id": "quality.alert.team", "company_id": "res.company"},}
 QUALITY_COMPANY = "NEW ERA MACHINES PVT. LTD."
+NEI_QUALITY_COMPANY = "NEW ERA INDUSTRIES"
+# The exact company names on quality alerts, and the label shown for each.
+QUALITY_COMPANIES = {QUALITY_COMPANY: "NEM", NEI_QUALITY_COMPANY: "NEI"}
 QUALITY_TEAM = "Incoming Quality Alerts"
-QUALITY_DOMAIN_FILTERS: dict[str, list] = {"quality.alert": [["company_id.name", "=", QUALITY_COMPANY], ["team_id.name", "=", QUALITY_TEAM]],}
+QUALITY_DOMAIN_FILTERS: dict[str, list] = {"quality.alert": ["|", ["company_id.name", "=", QUALITY_COMPANY], ["company_id.name", "=", NEI_QUALITY_COMPANY], ["team_id.name", "=", QUALITY_TEAM]],}
 JSON_FIELDS: frozenset[tuple[str, str]] = frozenset({("quality.alert", "duration_tracking")})
 MAX_JSON_ENTRIES = 64
 MAX_JSON_SECONDS = 10 * 365 * 86_400

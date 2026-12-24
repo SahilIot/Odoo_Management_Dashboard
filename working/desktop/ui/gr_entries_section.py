@@ -5,7 +5,7 @@ from desktop.ui.record_table import BADGE, FIGURE, REFERENCE, STAMP, Cell, Colum
 
 HEADING = "GR Entries — Pending 3+ Days"
 PAGE_SIZE = 25
-COLUMNS = (Column("GR entry", 0.7, 96), Column("Purchase order", 0.4, 76), Column("Supplier", 1.5, 98), Column("Creation date", 0.4, 104),
+COLUMNS = (Column("GR entry", 0.7, 96), Column("Company", 0.3, 76, fixed=True), Column("Purchase order", 0.4, 76), Column("Supplier", 1.5, 98), Column("Creation date", 0.4, 104),
            Column("Days pending", 0.3, 72), Column("Current status", 0.6, 92), Column("Source location", 1.1, 96),
            Column("Destination location", 1.0, 96), Column("Open in Odoo", 0, LINK_COLUMN_WIDTH, fixed=True))
 HEADERS = tuple(c.title for c in COLUMNS)
@@ -24,8 +24,8 @@ class GrEntriesSection(TableSection):
     DATE_FILTER = ("Creation date", RECENT_DATES)
     ORDERS = ((SERVICE_ORDER, "Oldest first"), ("newest", "Newest first"), ("reference", "GR number A to Z"))
 
-    def fetch(self, page, page_size):
-        return self._api.list_gr_pending(page=page, page_size=page_size)
+    def fetch(self, page, page_size, company):
+        return self._api.list_gr_pending(page=page, page_size=page_size, company=company)
 
     def page_size(self):
         return PAGE_SIZE
@@ -37,7 +37,7 @@ class GrEntriesSection(TableSection):
         return o.state
 
     def cells(self, o):
-        return (Cell(o.number or "No number", REFERENCE), Cell(o.purchase_order or DASH), Cell(o.supplier or "No supplier"),
+        return (Cell(o.number or "No number", REFERENCE), Cell(o.company), Cell(o.purchase_order or DASH), Cell(o.supplier or "No supplier"),
                 Cell(ist_datetime(o.created), STAMP), Cell(f"{o.days_pending:,}", FIGURE, suffix=" day" if o.days_pending == 1 else " days"),
                 Cell(o.state_label, BADGE, STATE_COLOURS.get(o.state, "neutral")), Cell(o.source_location or DASH), Cell(o.destination_location or DASH))
 

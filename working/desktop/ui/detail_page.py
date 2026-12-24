@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from desktop.ui.components import Dropdown, IconTile, SearchField
-from desktop.ui.table_section import ANY, SERVICE_ORDER, TableSection, View
+from desktop.ui.table_section import ANY, COMPANY_OPTIONS, SERVICE_ORDER, TableSection, View
 from desktop.ui.responsive import CONTENT_MAX_WIDTH, PAGE_PADDING
 from desktop.ui.shell import ElidedLabel
 from desktop.ui.widgets import StatusChip, Themed
@@ -25,6 +25,12 @@ class FilterBar(QWidget, Themed):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
+        # first in the bar, on every list: each page has its own bar, so each section keeps its own choice
+        self.company = self._dropdown(("Company", tuple((k, f"Company: {label}") for k, label in COMPANY_OPTIONS)))
+        row.addWidget(self.company, 0)
+        self.group = self._dropdown(section.GROUP_FILTER)
+        if self.group is not None:
+            row.addWidget(self.group, 0)
         self.search = SearchField(tokens, section.SEARCH_HINT)
         self.search.setMinimumWidth(120)
         self.search.setMaximumWidth(380)
@@ -60,12 +66,12 @@ class FilterBar(QWidget, Themed):
 
     def view(self) -> View:
         return View(self.search.text().strip(), self.status.key if self.status else ANY, self.dates.key if self.dates else ANY,
-                    self.order.key if self.order else SERVICE_ORDER)
+                    self.order.key if self.order else SERVICE_ORDER, self.company.key, self.group.key if self.group else ANY)
 
     def reset(self) -> None:
         self._quiet = True
         self.search.clear()
-        for box in (self.status, self.dates, self.order):
+        for box in (self.company, self.group, self.status, self.dates, self.order):
             if box is not None:
                 box.setCurrentIndex(0)
         self._quiet = False
@@ -74,13 +80,21 @@ class FilterBar(QWidget, Themed):
 
     def _emit(self, *_args) -> None:
         view = self.view()
-        self.clear_button.setVisible(view.active)
+        self.clear_button.setVisible(view.active or view.company != ANY or view.group != ANY)
+        self._mark_company(view.company != ANY)
         if not self._quiet and view != self._last:
             self._last = view
             self.changed.emit(view)
 
+    def _mark_company(self, chosen: bool) -> None:           # a chosen company stands out from "All companies"
+        t = self.tokens
+        self.company.setStyleSheet(f"QComboBox {{ background: {t['accent_soft']}; color: {t['accent']}; border-color: {t['accent']}; "
+                                   f"font-weight: {t['weight_semibold']}; }}" if chosen else "")
+
     def _restyle(self) -> None:
         t = self.tokens
+        if hasattr(self, "company"):
+            self._mark_company(self.company.key != ANY)
         self.setStyleSheet(f"QLineEdit, QComboBox {{ border-color: {t['border_control']}; }} QLineEdit:hover, QComboBox:hover {{ border-color: {t['border_strong']}; }} "
                            f"QLineEdit:focus, QComboBox:focus {{ border-color: {t['focus']}; }}")
         self.clear_button.setStyleSheet(

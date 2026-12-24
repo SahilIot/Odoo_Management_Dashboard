@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                                QStackedWidget, QVBoxLayout, QWidget)
 
+from desktop.api.incoming_models import ORIGIN_SOURCE_HISTORY
 from desktop.api.client import ApiClient
 from desktop.api.errors import ApiError, SessionExpired
 from desktop.api.purchase_models import validate_record_link
@@ -29,10 +30,10 @@ Tokens = Mapping[str, object]
 
 HOME_TITLE = "Odoo Dashboard"
 NEM_TITLE = "PO Receipt — Delayed Orders"
-READY_TITLE = "Incoming QC NEM — Ready Receipts"
+READY_TITLE = "Incoming QC — Ready Receipts"
 AGING_TITLE = "Incoming Quality Alert — Stage Aging"
 NEM_CAPTION = "Delay Count of 5 or more"
-READY_CAPTION = "Receipts that are Ready now"
+READY_CAPTION = "Ready for more than 48 hours"
 AGING_CAPTION = "In the current stage for 3 days or more"
 GR_TITLE = "GR Entries — Pending 3+ Days"
 GR_CAPTION = "Created 3 days or more ago"
@@ -478,7 +479,10 @@ class CardsDashboardPage(QWidget, Themed):
         if generation != self._generation:
             return
         if card is self.ready_card:
-            card.set_count(data.total, f"{data.reached_total:,} at 48 hours or more (observed)", urgent=data.reached_total > 0)
+            hidden = data.unverified_total
+            card.set_count(data.total, f"Over 48 h · {hidden:,} unverified" if hidden else "Ready over 48 hours", urgent=data.total > 0)
+            if hidden and not data.total:
+                card.chip.hide()                                # nothing verified yet is not the same as "all clear"
         else:
             card.set_count(data.total)
         self._arrived(card, data)
@@ -488,7 +492,9 @@ class CardsDashboardPage(QWidget, Themed):
         if key == "nem":
             return record.number, f"Delay Count {record.delay_count:,}"
         if key == "ready":
-            return record.number, f"{duration_text(record.observed_seconds)} in Ready (observed)"
+            if record.ready_origin != ORIGIN_SOURCE_HISTORY:
+                return record.number, "Historically Unverified"
+            return record.number, f"{duration_text(record.observed_seconds)} in Ready (verified)"
         if key == "aging":
             label = "" if record.verified else " (Unverified)"
             return record.alert, f"{duration_text(record.seconds_in_stage)} in {record.stage}{label}"

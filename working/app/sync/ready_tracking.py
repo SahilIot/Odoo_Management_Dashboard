@@ -5,8 +5,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 from app.models.sync import SOURCE_TEST, OdooRecord
-from app.models.tracking import ORIGIN_BASELINE, ORIGIN_TRANSITION, READY_STATE, PickingReadyTracking
-from app.sync.approved_fields import TRACKED_OPERATION_TYPE
+from app.models.tracking import ORIGIN_BASELINE, ORIGIN_TRANSITION, READY_STATE, WAITING_STATES, PickingReadyTracking
+from app.sync.approved_fields import TRACKED_OPERATION_COMPANIES
 
 PICKING = "stock.picking"
 BATCH = 1000
@@ -15,7 +15,7 @@ MAX_STATE = 16
 def is_tracked_type(picking_type) -> bool:
     if not (isinstance(picking_type, (list, tuple)) and len(picking_type) == 2 and isinstance(picking_type[1], str)):
         return False
-    return picking_type[1].rsplit(": ", 1)[-1].strip() == TRACKED_OPERATION_TYPE
+    return picking_type[1].rsplit(": ", 1)[-1].strip() in TRACKED_OPERATION_COMPANIES
 
 def _insert(session: Session):
     dialect = session.get_bind().dialect.name
@@ -58,15 +58,25 @@ def observe(session: Session, observed_at: datetime, run_id: int | None = None) 
             if row is None:
                 new.append({"source_environment": SOURCE_TEST, "picking_id": pid, "operation_type": type_name, "last_state": state,
                             "ready_since": now if ready else None, "ready_origin": ORIGIN_BASELINE if ready else None,
-                            "first_observed_at": now, "last_observed_at": now})
+                            "first_observed_at": now, "last_observed_at": now,
+                            "waiting_since": now if state in WAITING_STATES else None, "ready_from_state": None})
                 counts["baselined"] += ready
                 continue
             if ready and row.last_state != READY_STATE:
-                row.ready_since, row.ready_origin = now, ORIGIN_TRANSITION
+                row.ready_since, row.ready_origin, row.ready_from_state = now, ORIGIN_TRANSITION, row.last_state
+                row.history_message_id = row.history_checked_message_id = None
+                if row.last_state not in WAITING_STATES:
+                    row.waiting_since = None
                 counts["started"] += 1
-            elif not ready and row.ready_since is not None:
-                row.ready_since, row.ready_origin = None, None
-                counts["cleared"] += 1
+            elif not ready:
+                if row.ready_since is not None:
+                    row.ready_since, row.ready_origin, row.ready_from_state = None, None, None
+                    row.history_message_id = row.history_checked_message_id = None
+                    counts["cleared"] += 1
+                if state not in WAITING_STATES:
+                    row.waiting_since = None
+                elif row.last_state not in WAITING_STATES:
+                    row.waiting_since = now                   # newly seen Waiting; the two waiting states are one spell
             row.last_state, row.operation_type = state, type_name
             if row.last_observed_at is None or now > row.last_observed_at:
                 row.last_observed_at = now

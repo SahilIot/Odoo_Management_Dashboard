@@ -14,6 +14,7 @@ for _p in (os.path.dirname(_HERE), _HERE):
         sys.path.insert(0, _p)
 
 from odoo_test_http import PINNED_BASE_URL, fetch_version  # noqa: E402
+from odoo_test_http_history import OdooTestHttpHistoryReader  # noqa: E402
 from odoo_test_http_receipts import OdooTestHttpReceiptReader  # noqa: E402
 from run_dev_server import _Refused  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
@@ -67,9 +68,12 @@ def plan_lines(page_size: int, models=RECEIPT_MODELS) -> list[str]:
              f"Database    : {EXPECTED_DATABASE}  (you must type it)"]
     for model in models:
         lines.append(f"Model       : {model}, read-only, filter {SYNC_DOMAIN_FILTERS.get(model, 'none (whole list)')}  fields: {', '.join(SYNC_APPROVED_FIELDS[model])}")
+    if "stock.picking" in models:
+        lines.append("History     : Ready Incoming QC NEM and NEI receipts only: message ids (search_read), then message_format over JSON-RPC.")
+        lines.append("              Message text arrives in memory and is dropped at once: only id, date and status changes are used.")
     lines += [
         f"Requests    : 1 keyless version(); per model 1 fields_get then search_read pages of {page_size} rows (keyset paging by id)",
-        "Odoo writes : none. No create, write, unlink, validate or confirm; no other model; no chatter, activities, attachments or employees",
+        "Odoo writes : none. No create, write, unlink, validate or confirm; no activities, attachments or employees; no message text is kept",
         "Local writes: odoo_records (upsert by Odoo id), sync_runs, sync_state, odoo_field_catalog in the local PostgreSQL",
         f"Limits      : at most {MAX_PAGES} pages and {MAX_RECORDS} records per model; hitting a limit is reported as PARTIAL, not success",
         "Environment : DASHBOARD_JWT_SECRET and DASHBOARD_DEV_DATABASE_URL must be set (names only; values never shown)"]
@@ -104,8 +108,25 @@ def summarise_local(sf, out) -> None:
             reconcile.not_removed("stock.picking", PickingReadyTracking.picking_id))) or 0
         ready = session.scalar(select(func.count()).select_from(PickingReadyTracking).where(PickingReadyTracking.last_state == "assigned",
             reconcile.not_removed("stock.picking", PickingReadyTracking.picking_id))) or 0
-        listed = incoming_qc.listing(session, scope, datetime.now(timezone.utc), 1, 1).total
-    print(f"Incoming QC NEM tracked receipts: {tracked}; Ready now: {ready}; observed Ready for 48 hours or more: {listed}", file=out)
+        now = datetime.now(timezone.utc)
+        split = {company: incoming_qc.listing(session, scope, now, 1, 1, company) for company in ("NEM", "NEI")}
+    print(f"Incoming QC (NEM and NEI) tracked receipts: {tracked}; Ready now: {ready}", file=out)
+    for company, page in split.items():
+        print(f"  {company}: verified Ready for more than 48 hours: {page.total}; Historically Unverified: {page.unverified_total}", file=out)
+
+
+def summarise_history(results, out) -> None:
+    for _, result in results:
+        h = getattr(result, "history", None)
+        if h is None:
+            continue
+        print(f"Ready history: {h.targets} Ready receipt(s); stored as verified {h.written['verified']}; no status change "
+              f"{h.written['no_change']}; Ready from another status {h.written['ready_from_other']}; nothing new {h.unchanged}; "
+              f"skipped {h.written['skipped']}", file=out)
+        for reason, count in sorted(h.problems.items()):
+            print(f"  left unchanged, {reason}: {count}", file=out)
+        if h.error_code:
+            print(f"  History step stopped early: {h.error_code}. Stored times were kept; run the sync again.", file=out)
 
 
 def _approve(sf, args, input_fn, out, err) -> tuple[Approval | None, bool]:
@@ -179,7 +200,7 @@ def main(argv=None, **kwargs) -> int:
 
 
 def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_factory=OdooTestHttpReceiptReader, version_fn=fetch_version,
-         engine_factory=make_engine, environ=None, out=None, err=None, require_tty=True) -> int:
+         engine_factory=make_engine, environ=None, out=None, err=None, require_tty=True, history_factory=OdooTestHttpHistoryReader) -> int:
     out, err = out or sys.stdout, err or sys.stderr
     parser = argparse.ArgumentParser(description="Manual TEST-only goods-receipt synchronisation (dry run by default).")
     parser.add_argument("--execute", action="store_true", help="really contact the Odoo TEST server (default: dry run)")
@@ -235,12 +256,12 @@ def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_fac
         if problem:
             print(problem, file=err)
             return EXIT_FATAL
-        return _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_fn, out, err)
+        return _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_fn, out, err, history_factory)
     finally:
         engine.dispose()
 
 
-def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_fn, out, err) -> int:
+def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_fn, out, err, history_factory) -> int:
     print("Local database check passed. Nothing has been sent to Odoo yet.", file=out)
     db = _ask("Odoo TEST database name: ", input_fn)
     if db != EXPECTED_DATABASE:
@@ -291,7 +312,9 @@ def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_
         try:
             transport = transport_factory(db, secret, uid)
             counting = _CountingProvider(OdooReadOnlyProvider(transport))
-            service = SyncService(sf, counting, page_size=args.page_size, max_pages=MAX_PAGES, max_records=MAX_RECORDS)
+            history = history_factory(db, secret, uid) if "stock.picking" in MODEL_SETS[args.models] else None
+            service = SyncService(sf, counting, page_size=args.page_size, max_pages=MAX_PAGES, max_records=MAX_RECORDS,
+                                  history_provider=history)
             results = []
             models = list(MODEL_SETS[args.models])           # receipts first, then their products (quality: the stage list, then the alerts)
             if approval is not None:                          # the approved model goes last: the others must succeed first
@@ -308,7 +331,7 @@ def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_
             print(f"\nStopped: unexpected {type(exc).__name__}.", file=err)
             return EXIT_FATAL
         finally:
-            secret = transport = None  # noqa: F841
+            secret = transport = history = service = None  # noqa: F841
         print("\n=== Result: ACTUAL Odoo TEST execution (not an offline test) ===", file=out)
         for model, result in results:
             complete = result.status == "success"
@@ -319,6 +342,7 @@ def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_
             if not complete and getattr(result, "error_message", None):
                 print(f"    reason: {result.error_message}", file=out)      # fixed text from the provider; never record values
         print_reports(sf, results, out)
+        summarise_history(results, out)
         (summarise_quality if args.models == "quality" else summarise_local)(sf, out)
         print("\nTransport was PLAIN HTTP, not encrypted. Revoke or rotate the API key you used.", file=out)
         print("Records deleted in Odoo are not removed locally without your approval. Press Refresh in the dashboard to see the data.", file=out)

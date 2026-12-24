@@ -14,6 +14,7 @@ from app.models.tracking import AlertStageTracking
 from app.purchases import rules
 from app.purchases.receipts import _text
 from app.sync import alert_tracking, receipt_cache
+from app.sync.approved_fields import QUALITY_COMPANIES
 
 MIN_STAGE = timedelta(hours=72)          # "3 days or more": exactly 72 hours qualifies
 STAGE = "quality.alert.stage"
@@ -32,6 +33,7 @@ class AgingItem:
     entry_origin: str
     seconds_in_stage: int
     verified: bool
+    company: str | None
 
 
 @dataclass(frozen=True)
@@ -59,7 +61,13 @@ def _successful_syncs(session: Session) -> list[tuple[datetime, datetime]]:
         SyncRun.status == STATUS_SUCCESS).order_by(SyncRun.id))]
 
 
-def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int) -> AgingPage:
+def _company(data: dict) -> str | None:
+    ref = rules.relation_pair(data.get("company_id"))
+    return QUALITY_COMPANIES.get(ref[1]) if ref else None
+
+
+def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
+            company: str | None = None) -> AgingPage:
     if not scope.allows(Department.PURCHASE):
         return AgingPage((), 0, None)
     now = rules.as_utc(now)
@@ -84,6 +92,13 @@ def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, 
             reached = syncs[later][1] - r.stage_entry_at if later < len(syncs) else age
         if reached >= MIN_STAGE:
             eligible.append((r, verified, max(0, int(age.total_seconds()))))
+    if company is not None:                                  # before counting and paging, so both follow the filter
+        ids = [r.alert_id for r, _, _ in eligible]
+        matching = set()
+        for start in range(0, len(ids), alert_tracking.BATCH):
+            found = _cached_data(session, scoped_incoming_alert_records(scope), alert_tracking.ALERT, ids[start:start + alert_tracking.BATCH])
+            matching.update(i for i, data in found.items() if _company(data) == company)
+        eligible = [e for e in eligible if e[0].alert_id in matching]
     total = len(eligible)
     chosen = eligible[(page - 1) * page_size:page * page_size]
     rows = [r for r, _, _ in chosen]
@@ -98,7 +113,7 @@ def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, 
         items.append(AgingItem(id=r.alert_id, alert=_text(a.get("name")), receipt=receipt, supplier=rules.relation_pair(p.get("partner_id")),
                                purchase=rules.relation_pair(p.get("purchase_id")), product=rules.relation_pair(a.get("product_id")), stage=r.stage_name,
                                stage_entry=r.stage_entry_at, entry_origin=r.entry_origin,
-                               seconds_in_stage=seconds, verified=verified))
+                               seconds_in_stage=seconds, verified=verified, company=_company(a)))
     as_of = session.scalar(select(func.max(OdooRecord.last_synced_at)).where(
         OdooRecord.source_environment == SOURCE_TEST, OdooRecord.model == alert_tracking.ALERT,
         OdooRecord.removed_at.is_(None)))

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core import log as safe_log
 from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL,
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
-from app.sync import alert_tracking, lease, ready_tracking
+from app.sync import alert_tracking, lease, ready_history, ready_tracking
 from app.sync import reconcile as reconciliation
 from app.sync.approved_fields import RECONCILE_MODELS, SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_MODELS as ALLOWED_MODELS
 from app.sync.lease import LeaseLost
@@ -36,6 +36,7 @@ class SyncResult:
     records_updated: int
     error_code: str | None = None
     error_message: str | None = None
+    history: "ready_history.HistoryReport | None" = None     # Ready history step of a stock.picking sync (counts only)
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -61,13 +62,14 @@ class SyncService:
                  approved_fields: Mapping[str, tuple[str, ...]] | None = None,
                  clock: Callable[[], datetime] = _utcnow, page_size: int = 200, max_pages: int = 200,
                  max_records: int = 50_000, stale_after: timedelta = timedelta(hours=1),
-                 overlap: timedelta = timedelta(minutes=10)):
+                 overlap: timedelta = timedelta(minutes=10), history_provider: "ready_history.HistoryProvider | None" = None):
         if provider.source_environment != SOURCE_TEST:
             raise SyncRefused("Only the TEST source environment is supported. Production is refused.")
         self._sf, self._provider, self._clock = session_factory, provider, clock
         self._approved = approved_fields if approved_fields is not None else APPROVED_FIELDS
         self._page_size, self._max_pages, self._max_records = page_size, max_pages, max_records
         self._stale_after, self._overlap = stale_after, overlap
+        self._history = history_provider
         self._tokens: dict[int, tuple[str, int]] = {}                  # run id -> (model, fencing token)
         self._unclean: set[int] = set()                                # runs whose pagination looked wrong
 
@@ -155,13 +157,18 @@ class SyncService:
                 report = reconciliation.inspect(self._sf, self._provider, model, run_id, counts["records_seen"],
                                                 run_id not in self._unclean, catalog,
                                                 lambda: self._heartbeat(run_id))
+            history = None
+            if self._history is not None and model == ready_tracking.PICKING and status == STATUS_SUCCESS:
+                # network reads only, under this run's lease; what was read is written by _close_run's one fenced transaction
+                history = ready_history.collect(self._sf, self._history, run_id if mode == MODE_FULL else None,
+                                                lambda: self._heartbeat(run_id), self._clock)
             self._close_run(run_id, model, mode, status, counts, report,
-                            approval if approval is not None and approval.model == model else None)
+                            approval if approval is not None and approval.model == model else None, history)
             safe_log.log_event("sync", 20 if status == STATUS_SUCCESS else 30, "sync_finished", model=model, mode=mode,
                                run_id=run_id, status=status, pages=counts["pages_fetched"], seen=counts["records_seen"],
                                inserted=counts["records_inserted"], updated=counts["records_updated"],
                                duration_ms=safe_log.elapsed_ms(t0))
-            return SyncResult(run_id, model, mode, status, **counts)
+            return SyncResult(run_id, model, mode, status, **counts, history=history)
         except LeaseLost:
             return self._superseded(run_id, model, mode, counts)
         except ProviderError as exc:
@@ -174,7 +181,7 @@ class SyncService:
                               safe_log.exception_type(exc))
 
     def _close_run(self, run_id: int, model: str, mode: str, status: str, counts: dict, report: dict | None,
-                   approval: Approval | None) -> None:
+                   approval: Approval | None, history: "ready_history.HistoryReport | None" = None) -> None:
         """One fenced transaction: tracking, removals, run status. All of it happens, or none of it."""
         with self._sf() as s:
             try:
@@ -188,6 +195,8 @@ class SyncService:
                 seen_by = run_id if mode == MODE_FULL else None
                 if status == STATUS_SUCCESS and model == ready_tracking.PICKING:
                     ready_tracking.observe(s, self._clock(), run_id=seen_by)
+                    if history is not None:
+                        ready_history.apply(s, history, self._clock())
                 if status == STATUS_SUCCESS and model == alert_tracking.ALERT:
                     alert_tracking.observe(s, self._clock(), run_id=seen_by)
                 self._finish_in(s, run_id, model, status, counts)

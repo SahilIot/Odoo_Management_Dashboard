@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 from desktop.api.errors import UnexpectedResponse
 from desktop.api.models import _mapping, _need
+from desktop.api.nem_models import COMPANIES
 from desktop.api.purchase_models import ALERT_MODEL, LinkInfo, _count, _is_id, _name, parse_link_info, validate_record_link
 
 MAX_ITEMS = 100
@@ -25,6 +26,7 @@ class AgingRow:
     days_in_stage: int
     link: str | None
     verified: bool = True
+    company: str | None = None
 
 @dataclass(frozen=True)
 class AgingPage:
@@ -43,13 +45,16 @@ def _row(data: Any, base: str | None) -> AgingRow:
     record_id, seconds, days = _need(d, "id", int), _need(d, "seconds_in_stage", int), _need(d, "days_in_stage", int)
     origin = _need(d, "entry_origin", str)
     verified = d.get("verified", True)
+    company = _need(d, "company", str, optional=True)
+    if company not in (None, *COMPANIES):
+        raise UnexpectedResponse()
     if not _is_id(record_id) or seconds < 0 or days < 0 or origin not in ORIGINS or type(verified) is not bool:
         raise UnexpectedResponse()
     return AgingRow(id=record_id, alert=_need(d, "alert", str, optional=True), receipt=_name(d, "receipt"), supplier=_name(d, "supplier"),
                     purchase_order=_name(d, "purchase_order"), product=_name(d, "product"), stage=_need(d, "stage", str),
                     stage_entry=_need(d, "stage_entry", str), entry_origin=origin, seconds_in_stage=seconds, days_in_stage=days,
                     link=validate_record_link(d.get("record_url"), record_id, base, ALERT_MODEL),
-                    verified=verified)
+                    verified=verified, company=company)
 
 def parse_aging_page(data: Any) -> AgingPage:
     d = _mapping(data)

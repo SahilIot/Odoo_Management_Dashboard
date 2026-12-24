@@ -8,7 +8,7 @@ from desktop.ui.record_table import BADGE, FIGURE, REFERENCE, STAMP, Cell, Colum
 
 HEADING = "Incoming Quality Alert — Stage Aging"
 PAGE_SIZE = 25
-COLUMNS = (Column("Alert", 0.4, 82), Column("Purchase order", 0.4, 72), Column("Receipt", 0.8, 92), Column("Supplier", 1.4, 90),
+COLUMNS = (Column("Alert", 0.4, 82), Column("Company", 0.3, 76, fixed=True), Column("Purchase order", 0.4, 72), Column("Receipt", 0.8, 92), Column("Supplier", 1.4, 90),
            Column("Product", 1.4, 90), Column("Current QC stage", 0.3, 138), Column("Stage entry date", 0.4, 86),
            Column("Days in current stage", 0.3, 90), Column("Open in Odoo", 0, LINK_COLUMN_WIDTH, fixed=True))
 HEADERS = tuple(c.title for c in COLUMNS)
@@ -33,8 +33,8 @@ class StageAgingSection(TableSection):
     ORDERS = ((SERVICE_ORDER, "Longest in stage first"), ("newest", "Newest in stage first"), ("stage", "Stage A to Z"),
               ("reference", "Alert number A to Z"))
 
-    def fetch(self, page, page_size):
-        return self._api.list_incoming_qc_aging(page=page, page_size=page_size)
+    def fetch(self, page, page_size, company):
+        return self._api.list_incoming_qc_aging(page=page, page_size=page_size, company=company)
 
     def page_size(self):
         return PAGE_SIZE
@@ -45,7 +45,7 @@ class StageAgingSection(TableSection):
     def cells(self, o):
         from_odoo = o.entry_origin == ORIGIN_SOURCE
         tip = " ".join(filter(None, (None if o.verified else UNVERIFIED_TIP, STATUS_TIP if from_odoo else None))) or None
-        return (Cell(o.alert or DASH, REFERENCE), Cell(o.purchase_order or DASH), Cell(o.receipt or DASH), Cell(o.supplier or DASH),
+        return (Cell(o.alert or DASH, REFERENCE), Cell(o.company or DASH), Cell(o.purchase_order or DASH), Cell(o.receipt or DASH), Cell(o.supplier or DASH),
                 Cell(o.product or DASH), Cell(o.stage, BADGE, STAGE_COLOURS.get(o.stage.casefold(), "neutral")), Cell(ist_datetime(o.stage_entry), STAMP),
                 Cell(duration_text(o.seconds_in_stage) + (STATUS_MARK if from_odoo else ""), FIGURE, "rose",
                      suffix="" if o.verified else "\n" + UNVERIFIED, tip=tip))

@@ -1,5 +1,6 @@
 # Shared API utilities and response models.
 from __future__ import annotations
+from typing import Literal
 from fastapi import Request
 from pydantic import BaseModel
 from app.purchases.links import LINK_NOT_CONFIGURED
@@ -29,3 +30,6 @@ def link_info(base: str | None) -> LinkInfo:
 
 def page_count(total: int, page_size: int) -> int:
     return -(-total // page_size)
+
+# The optional company filter of the list endpoints; no value means both companies.
+Company = Literal["NEM", "NEI"]
