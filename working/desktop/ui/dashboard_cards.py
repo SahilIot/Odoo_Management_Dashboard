@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                                QStackedWidget, QVBoxLayout, QWidget)
 
+from desktop.api.aging_models import NEVER_SYNCED
 from desktop.api.incoming_models import ORIGIN_SOURCE_HISTORY
 from desktop.api.client import ApiClient
 from desktop.api.errors import ApiError, SessionExpired
@@ -22,7 +23,7 @@ from desktop.ui.nem_delays_section import NemDelaysSection
 from desktop.ui.table_section import DASH, OPEN_TEXT, default_opener, duration_text
 from desktop.ui.responsive import CONTENT_MAX_WIDTH, PAGE_PADDING
 from desktop.ui.shell import ElidedLabel
-from desktop.ui.stage_aging_section import StageAgingSection
+from desktop.ui.stage_aging_section import NOT_RECORDED, NOT_SYNCED, SYNC_FAILED, StageAgingSection, sync_state
 from desktop.ui.widgets import StatusChip, Themed, _IconLabel
 from desktop.workers import TaskRunner
 
@@ -483,9 +484,25 @@ class CardsDashboardPage(QWidget, Themed):
             card.set_count(data.total, f"Over 48 h · {hidden:,} unverified" if hidden else "Ready over 48 hours", urgent=data.total > 0)
             if hidden and not data.total:
                 card.chip.hide()                                # nothing verified yet is not the same as "all clear"
+        elif card is self.aging_card:
+            self._count_aging(data)
         else:
             card.set_count(data.total)
         self._arrived(card, data)
+
+    def _count_aging(self, data) -> None:
+        """A company that was never synchronised, or a failed sync, must not look like an empty list or "all clear"."""
+        card, (state, names, failed) = self.aging_card, sync_state(data.sync)
+        nothing_read = not data.total and state == NOT_SYNCED and all(s.synced == NEVER_SYNCED for s in data.sync)
+        caption = {None: AGING_CAPTION, NOT_SYNCED: f"{names}: not synced yet" + (" · last sync failed" if failed else ""),
+                   SYNC_FAILED: "Sync failed · list may be out of date",
+                   NOT_RECORDED: AGING_CAPTION if data.total else f"{names}: sync status not recorded"}[state]
+        card.set_count(None if nothing_read else data.total, caption)
+        if data.total or state is None:
+            return
+        card.chip.setVisible(state != NOT_RECORDED)
+        if state != NOT_RECORDED:
+            card.chip.set_state("info" if state == NOT_SYNCED else "overdue", state)
 
     @staticmethod
     def _describe(key: str, record) -> tuple[str | None, str]:
@@ -511,7 +528,8 @@ class CardsDashboardPage(QWidget, Themed):
             row.show_record(reference or "No number", first.supplier or "No supplier", measure, first.link is not None)
         else:
             self._first.pop(card.key, None)
-            row.show_record("Nothing waiting", "", "", False)
+            state = sync_state(data.sync)[0] if card is self.aging_card else None
+            row.show_record(state or "Nothing waiting", "", "", False)
         self._answered()
 
     def _failed(self, generation: int, card: DashboardCard, exc: BaseException) -> None:

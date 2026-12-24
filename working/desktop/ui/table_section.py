@@ -101,7 +101,8 @@ class View:
 class MessagePanel(QFrame, Themed):
    
 
-    KINDS = {"notice": ("info", "info"), "error": ("warning", "overdue"), "empty": ("success", "normal"), "nothing": ("search", "neutral")}
+    KINDS = {"notice": ("info", "info"), "error": ("warning", "overdue"), "empty": ("success", "normal"), "nothing": ("search", "neutral"),
+             "unsynced": ("info", "info")}
 
     def __init__(self, tokens: Tokens, name: str, parent: QWidget | None = None):
         super().__init__(parent)

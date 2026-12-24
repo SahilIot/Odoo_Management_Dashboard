@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core import log as safe_log
 from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL,
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
-from app.sync import alert_tracking, lease, ready_history, ready_tracking
+from app.sync import alert_coverage, alert_tracking, lease, ready_history, ready_tracking
 from app.sync import reconcile as reconciliation
 from app.sync.approved_fields import RECONCILE_MODELS, SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_MODELS as ALLOWED_MODELS
 from app.sync.lease import LeaseLost
@@ -199,6 +199,8 @@ class SyncService:
                         ready_history.apply(s, history, self._clock())
                 if status == STATUS_SUCCESS and model == alert_tracking.ALERT:
                     alert_tracking.observe(s, self._clock(), run_id=seen_by)
+                    if mode == MODE_FULL:
+                        alert_coverage.record(s, run_id)
                 self._finish_in(s, run_id, model, status, counts)
                 s.commit()
             except Exception:

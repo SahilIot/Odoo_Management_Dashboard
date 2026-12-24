@@ -1,9 +1,9 @@
 
 from __future__ import annotations
 
-from desktop.api.aging_models import ORIGIN_SOURCE
+from desktop.api.aging_models import NEVER_SYNCED, ORIGIN_SOURCE, SYNC_UNKNOWN
 from desktop.api.purchase_models import ALERT_MODEL
-from desktop.ui.table_section import DASH, LINK_COLUMN_WIDTH, RECENT_DATES, SERVICE_ORDER, TableSection, duration_text, ist_datetime
+from desktop.ui.table_section import ANY, DASH, LINK_COLUMN_WIDTH, RECENT_DATES, SERVICE_ORDER, TableSection, duration_text, ist_datetime
 from desktop.ui.record_table import BADGE, FIGURE, REFERENCE, STAMP, Cell, Column
 
 HEADING = "Incoming Quality Alert — Stage Aging"
@@ -22,6 +22,28 @@ OBSERVED_NOTE = ("Only alerts that have stayed in their current stage for 3 days
 UNVERIFIED = "Unverified"
 UNVERIFIED_TIP = "Unverified: the latest sync could not confirm this alert, so its age stops at the last confirmation."
 STATUS_TIP = "From Odoo's status time: it adds up all earlier visits to this stage, so the latest stay may be shorter."
+
+NOT_SYNCED, SYNC_FAILED, NOT_RECORDED = "Not synced yet", "Sync failed", "Sync status not recorded"
+
+
+def sync_state(sync, company: str = ANY) -> tuple[str | None, str, bool]:
+    """(state, the companies it is about, whether the last attempt failed). The state is None when there is nothing to say."""
+    shown = [s for s in sync if company in (ANY, s.company)]
+    failed = any(s.last_failed for s in shown)
+    for state, value in ((NOT_SYNCED, NEVER_SYNCED), (SYNC_FAILED, None), (NOT_RECORDED, SYNC_UNKNOWN)):
+        names = [s.company for s in shown if (s.last_failed if value is None else s.synced == value)]
+        if names:
+            return state, " and ".join(names), failed
+    return None, "", False
+
+
+def sync_text(state: str, names: str, failed: bool) -> str:
+    if state == NOT_SYNCED:
+        return (f"{NOT_SYNCED}: {names}. Quality alerts for {names} have never been synchronised, so none can be listed."
+                + (" The last sync attempt failed." if failed else ""))
+    if state == SYNC_FAILED:
+        return f"{SYNC_FAILED}. The last quality alert sync did not finish, so this list may be out of date."
+    return f"{NOT_RECORDED}: {names}. The next quality alert sync will confirm whether {names} is included."
 
 
 class StageAgingSection(TableSection):
@@ -49,6 +71,21 @@ class StageAgingSection(TableSection):
                 Cell(o.product or DASH), Cell(o.stage, BADGE, STAGE_COLOURS.get(o.stage.casefold(), "neutral")), Cell(ist_datetime(o.stage_entry), STAMP),
                 Cell(duration_text(o.seconds_in_stage) + (STATUS_MARK if from_odoo else ""), FIGURE, "rose",
                      suffix="" if o.verified else "\n" + UNVERIFIED, tip=tip))
+
+    def _show(self, records):
+        super()._show(records)
+        state, names, failed = sync_state(self._data.sync, self.view.company)
+        if state is None or (state == NOT_RECORDED and self.rows) or (not self.rows and self.view.narrows and self.total):
+            return
+        text = sync_text(state, names, failed)
+        if self.rows:                                        # the list stays; the strip above it says what is missing or old
+            self.notice.show_message("notice", " ".join(filter(None, (text, self.message.text()))))
+            return
+        self.notice.show_message("error" if state == SYNC_FAILED else "unsynced",
+                                 f"{text} {self._empty_text()}" if state == SYNC_FAILED else text)
+        if state == NOT_SYNCED:
+            self.count_label.setText("")                     # no "0 records": nothing has been read yet
+            self.updated.emit()
 
     def date_of(self, o):
         return o.stage_entry

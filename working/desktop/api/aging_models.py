@@ -10,6 +10,7 @@ from desktop.api.purchase_models import ALERT_MODEL, LinkInfo, _count, _is_id, _
 MAX_ITEMS = 100
 ORIGIN_SOURCE, ORIGIN_OBSERVED = "source_status_time", "observed_change"
 ORIGINS = (ORIGIN_SOURCE, ORIGIN_OBSERVED)
+SYNCED, NEVER_SYNCED, SYNC_UNKNOWN = "yes", "no", "unknown"
 
 @dataclass(frozen=True)
 class AgingRow:
@@ -29,6 +30,12 @@ class AgingRow:
     company: str | None = None
 
 @dataclass(frozen=True)
+class CompanySync:
+    company: str
+    synced: str
+    last_failed: bool
+
+@dataclass(frozen=True)
 class AgingPage:
     title: str
     min_hours: int
@@ -39,6 +46,7 @@ class AgingPage:
     pages: int
     as_of: str | None
     link: LinkInfo
+    sync: tuple[CompanySync, ...] = ()
 
 def _row(data: Any, base: str | None) -> AgingRow:
     d = _mapping(data)
@@ -56,6 +64,14 @@ def _row(data: Any, base: str | None) -> AgingRow:
                     link=validate_record_link(d.get("record_url"), record_id, base, ALERT_MODEL),
                     verified=verified, company=company)
 
+def _sync(data: Any) -> tuple[CompanySync, ...]:
+    if not isinstance(data, list):
+        raise UnexpectedResponse()
+    out = tuple(CompanySync(_need(d, "company", str), _need(d, "synced", str), _need(d, "last_failed", bool)) for d in map(_mapping, data))
+    if len({s.company for s in out}) != len(out) or any(s.company not in COMPANIES or s.synced not in (SYNCED, NEVER_SYNCED, SYNC_UNKNOWN) for s in out):
+        raise UnexpectedResponse()
+    return out
+
 def parse_aging_page(data: Any) -> AgingPage:
     d = _mapping(data)
     link = parse_link_info(d.get("link"))
@@ -64,4 +80,4 @@ def parse_aging_page(data: Any) -> AgingPage:
         raise UnexpectedResponse()
     return AgingPage(title=_need(d, "title", str), min_hours=_count(d, "min_hours"), items=tuple(_row(i, link.base) for i in items),
                      total=_count(d, "total"), page=_need(d, "page", int), page_size=_need(d, "page_size", int), pages=_count(d, "pages"),
-                     as_of=_need(d, "as_of", str, optional=True), link=link)
+                     as_of=_need(d, "as_of", str, optional=True), link=link, sync=_sync(d.get("sync")))

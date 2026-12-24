@@ -11,6 +11,7 @@ from app.api.deps import get_now, get_session
 from app.api.purchase_access import require_purchase_access
 from app.auth.service import Principal
 from app.purchases import incoming_qc, stage_aging
+from app.sync import alert_coverage
 from app.purchases.links import build_alert_url, build_receipt_url
 from app.purchases.receipts import _iso
 
@@ -80,6 +81,12 @@ class AgingItem(BaseModel):
     record_url: str | None
 
 
+class AlertSync(BaseModel):
+    company: str
+    synced: Literal["yes", "no", "unknown"]    # has a successful sync ever covered this company
+    last_failed: bool
+
+
 class AgingPage(BaseModel):
     title: str
     min_hours: int
@@ -90,6 +97,7 @@ class AgingPage(BaseModel):
     pages: int
     as_of: str | None
     link: LinkInfo
+    sync: list[AlertSync]
 
 
 @router.get("/stage-aging", response_model=AgingPage)
@@ -106,4 +114,5 @@ def incoming_stage_aging(request: Request, response: Response, page: int = Query
              for i in found.items]
     return AgingPage(title="Incoming Quality Alert - Stage Aging", min_hours=int(stage_aging.MIN_STAGE.total_seconds() // 3600), items=items,
                      total=found.total, page=page, page_size=page_size, pages=page_count(found.total, page_size), as_of=_iso(found.as_of),
-                     link=link_info(base))
+                     link=link_info(base), sync=[AlertSync(company=c.company, synced=c.synced, last_failed=c.last_failed)
+                                                for c in alert_coverage.statuses(session)])
