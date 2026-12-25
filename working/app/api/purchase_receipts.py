@@ -1,4 +1,4 @@
-# Purchase Receipt API router .-> DELAYED ORDERS (NEM and NEI) and GR PENDING 3+ DAYS (NEM and NEI).
+# Purchase Receipt API router .-> DELAYED ORDERS, BACKORDERS PENDING 48+ HOURS and GR PENDING 3+ DAYS (NEM and NEI).
 from __future__ import annotations
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -8,7 +8,7 @@ from app.api.common import (Company, DEFAULT_PAGE_SIZE, MAX_PAGE, MAX_PAGE_SIZE,
 from app.api.deps import get_now, get_session
 from app.api.purchase_access import require_purchase_access
 from app.auth.service import Principal
-from app.purchases import gr_aging, nem_delays
+from app.purchases import backorders, gr_aging, nem_delays
 from app.purchases import receipts as rc
 from app.purchases.list_cache import ReceiptListCache
 from app.purchases.links import build_receipt_url
@@ -65,6 +65,32 @@ class NemPage(BaseModel):
     truncated: bool
     link: LinkInfo
 
+class BackorderItem(BaseModel):
+    id: int
+    number: str | None
+    company: str
+    original: Ref
+    purchase_order: Ref | None
+    supplier: Ref | None
+    created: str
+    pending_seconds: int
+    state: str
+    state_label: str
+    record_url: str | None
+
+class BackorderPage(BaseModel):
+    title: str
+    min_hours: int
+    items: list[BackorderItem]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+    as_of: str | None
+    truncated: bool
+    synced: bool                               # false until a successful receipt sync has read the backorder links
+    link: LinkInfo
+
 @router.get("/nem-delayed", response_model=NemPage)
 def nem_delayed(request: Request, response: Response, page: int = Query(1, ge=1, le=MAX_PAGE),
                 page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
@@ -101,3 +127,20 @@ def gr_pending(request: Request, response: Response, page: int = Query(1, ge=1, 
     return GrPage(title="GR Entries - Pending 3+ Days", min_hours=int(gr_aging.MIN_AGE.total_seconds() // 3600), items=items, total=found.total,
                   page=page, page_size=page_size, pages=page_count(found.total, page_size), as_of=rc._iso(found.as_of), truncated=found.truncated,
                   link=link_info(base))
+
+
+@router.get("/backorders", response_model=BackorderPage)
+def backorders_pending(request: Request, response: Response, page: int = Query(1, ge=1, le=MAX_PAGE),
+                       page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+                       principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session),
+                       now: datetime = Depends(get_now), cache: ReceiptListCache = Depends(backorders.get_backorder_cache),
+                       company: Company | None = Query(None)) -> BackorderPage:
+    response.headers.update(NO_STORE)
+    found = backorders.listing(cache, session, principal.scope, now, page, page_size, company)
+    base = link_base(request)
+    items = [BackorderItem(id=b.id, number=b.number, company=b.company, original=to_ref(b.original), purchase_order=to_ref(b.purchase),
+                           supplier=to_ref(b.supplier), created=rc._iso(b.created), pending_seconds=int(backorders.age_of(b, now).total_seconds()),
+                           state=b.state, state_label=rc.STATE_LABELS.get(b.state, "Other"), record_url=build_receipt_url(base, b.id)) for b in found.items]
+    return BackorderPage(title="PO Receipt - Backorders", min_hours=int(backorders.MIN_AGE.total_seconds() // 3600), items=items, total=found.total,
+                         page=page, page_size=page_size, pages=page_count(found.total, page_size), as_of=rc._iso(found.as_of),
+                         truncated=found.truncated, synced=found.synced, link=link_info(base))

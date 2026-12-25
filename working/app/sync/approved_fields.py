@@ -10,13 +10,13 @@ RECEIPT_MODELS: tuple[str, ...] = ("stock.picking", "stock.move")
 RECEIPT_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {
     "stock.picking": ("id", "name", "state", "delayed_count", "scheduled_date", "date_done", "create_date", "origin",
                       "picking_type_id", "picking_type_code", "partner_id", "location_id", "location_dest_id", "user_id",
-                      "purchase_id", "write_date"),
+                      "purchase_id", "backorder_id", "write_date"),
     "stock.move": ("id", "picking_id", "product_id", "product_uom", "product_uom_qty", "quantity", "purchase_line_id"),
 }
 # Relational receipt fields: id and display name only (the relation each one must point at is checked against the live fields).
 RECEIPT_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {
     "stock.picking": {"picking_type_id": "stock.picking.type", "partner_id": "res.partner", "location_id": "stock.location", "location_dest_id": "stock.location",
-                      "user_id": "res.users", "purchase_id": "purchase.order"},
+                      "user_id": "res.users", "purchase_id": "purchase.order", "backorder_id": "stock.picking"},
     "stock.move": {"picking_id": "stock.picking", "product_id": "product.product", "product_uom": "uom.uom",
                    "purchase_line_id": "purchase.order.line"},
 }

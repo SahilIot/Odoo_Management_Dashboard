@@ -18,7 +18,7 @@ from desktop.ui.widgets import SegmentedControl, Themed
 Tokens = Mapping[str, object]
 BRAND_NAME = "Odoo Management Dashboard"
 ICON_ROLE, COUNT_ROLE = Qt.UserRole + 1, Qt.UserRole + 2
-SECTION_ICONS = {"dashboard": "dashboard", "nem": "truck", "ready": "inventory", "aging": "alert_shield", "gr": "receipt"}
+SECTION_ICONS = {"dashboard": "dashboard", "nem": "truck", "backorder": "follow_up", "ready": "inventory", "aging": "alert_shield", "gr": "receipt"}
 THEME_OPTIONS = (("light", "Light"), ("dark", "Dark"))
 THEME_ICONS = {"light": "sun", "dark": "moon"}
 
@@ -31,7 +31,7 @@ def _px(tokens: Tokens, key: str) -> int:
     return int(tokens[key])  # type: ignore[arg-type]
 
 
-# ---- stylesheet rules the generic builder does not have ------------------------------------------------------------------------------
+# stylesheet rules the generic builder does not have
 _SHELL_QSS = Template("""
 QWidget#login_root, QWidget#shell_root { background: ${bg}; }
 QFrame#NavPanel { background: ${side_bg}; border: none; }

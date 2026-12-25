@@ -14,6 +14,7 @@ from desktop.api.client import ApiClient
 from desktop.api.errors import ApiError, SessionExpired
 from desktop.api.purchase_models import validate_record_link
 from desktop.ui import motion
+from desktop.ui.backorders_section import NOT_SYNCED as LINKS_NOT_SYNCED, BackordersSection
 from desktop.ui.components import CountLabel, CrossFade, IconTile, RefreshButton, mix
 from desktop.ui.detail_page import DetailPage
 from desktop.ui.formatting import long_date, parse_utc, stamp_ist
@@ -34,6 +35,8 @@ NEM_TITLE = "PO Receipt — Delayed Orders"
 READY_TITLE = "Incoming QC — Ready Receipts"
 AGING_TITLE = "Incoming Quality Alert — Stage Aging"
 NEM_CAPTION = "Delay Count of 5 or more"
+BACKORDER_TITLE = "PO Receipt — Backorders"
+BACKORDER_CAPTION = "Pending for 48 hours or more"
 READY_CAPTION = "Ready for more than 48 hours"
 AGING_CAPTION = "In the current stage for 3 days or more"
 GR_TITLE = "GR Entries — Pending 3+ Days"
@@ -42,7 +45,8 @@ VIEW_DETAILS = "View Details →"
 BACK_TEXT = "← Back to Dashboard"
 UNAVAILABLE = "—"
 CLEAR_TEXT = "All clear"
-FOUR_COLUMNS_FROM, TWO_COLUMNS_FROM = 1180, 600      # four cards in a row from this width, two per row from this one, otherwise one per row
+# (width, cards per row): the first width that fits decides, so the five cards share one row or stand three and two
+COLUMNS_FROM = ((1400, 5), (860, 3), (600, 2), (0, 1))
 CARD_HEIGHT = 150
 
 
@@ -317,10 +321,11 @@ class CardsDashboardPage(QWidget, Themed):
         self.grid = QGridLayout()
         self.grid.setSpacing(18)
         self.nem_card = DashboardCard(tokens, "nem", NEM_TITLE, "truck", "coral", NEM_CAPTION, ("overdue", "Delayed"))
+        self.backorder_card = DashboardCard(tokens, "backorder", BACKORDER_TITLE, "follow_up", "coral", BACKORDER_CAPTION, ("warning", "Past 48 h"))
         self.ready_card = DashboardCard(tokens, "ready", READY_TITLE, "inventory", "amber", READY_CAPTION, ("warning", "Past 48 h"))
         self.aging_card = DashboardCard(tokens, "aging", AGING_TITLE, "alert_shield", "rose", AGING_CAPTION, ("overdue", "Aging"))
         self.gr_card = DashboardCard(tokens, "gr", GR_TITLE, "receipt", "emerald", GR_CAPTION, ("warning", "Pending"))
-        self.cards = (self.nem_card, self.ready_card, self.aging_card, self.gr_card)
+        self.cards = (self.nem_card, self.backorder_card, self.ready_card, self.aging_card, self.gr_card)
         self.status = self._plain("", "cards_status", True)
         self.status.hide()
         col.addWidget(self.status)
@@ -335,22 +340,23 @@ class CardsDashboardPage(QWidget, Themed):
         titles.setContentsMargins(18, 0, 18, 10)
         titles.setSpacing(2)
         self.first_title = self._plain("Look at these first", "first_title")
-        self.first_note = self._plain("The record at the top of each list: highest Delay Count, longest in Ready, longest in stage and oldest GR entry.",
+        self.first_note = self._plain("The record at the top of each list: highest Delay Count, oldest backorder, longest in Ready, longest in stage and oldest GR entry.",
                                       "first_note", True)
         titles.addWidget(self.first_title)
         titles.addWidget(self.first_note)
         panel.addLayout(titles)
         self.first_rows: dict[str, FirstRecordRow] = {}
-        for i, (key, title, icon, accent) in enumerate((("nem", "Delayed orders", "truck", "coral"), ("ready", "Ready receipts", "inventory", "amber"),
+        for i, (key, title, icon, accent) in enumerate((("nem", "Delayed orders", "truck", "coral"), ("backorder", "Backorders", "follow_up", "coral"),
+                                                        ("ready", "Ready receipts", "inventory", "amber"),
                                                         ("aging", "Stage aging", "alert_shield", "rose"), ("gr", "GR pending", "receipt", "emerald"))):
-            self.first_rows[key] = FirstRecordRow(tokens, title, icon, accent, lambda k=key: self.open_first(k), last=i == 3)
+            self.first_rows[key] = FirstRecordRow(tokens, title, icon, accent, lambda k=key: self.open_first(k), last=i == 4)
             panel.addWidget(self.first_rows[key])
         col.addWidget(self.first_panel)
         col.addStretch(1)
         self.home.setWidget(canvas)
         self.stack.addWidget(self.home)
         self._columns: int | None = None
-        self._layout_cards(4)
+        self._layout_cards(5)
 
     #  details 
     def _build_details(self, tokens: Tokens, api: ApiClient | None, runner: TaskRunner | None) -> None:
@@ -382,10 +388,11 @@ class CardsDashboardPage(QWidget, Themed):
         host.addWidget(self.detail_stack, 1)
         self.stack.addWidget(self.detail_host)
         self.nem_detail = DetailPage(tokens, NEM_TITLE, NemDelaysSection(tokens, api, runner), icon="truck", accent="coral")
+        self.backorder_detail = DetailPage(tokens, BACKORDER_TITLE, BackordersSection(tokens, api, runner), icon="follow_up", accent="coral")
         self.ready_detail = DetailPage(tokens, READY_TITLE, IncomingQcSection(tokens, api, runner), icon="inventory", accent="amber")
         self.aging_detail = DetailPage(tokens, AGING_TITLE, StageAgingSection(tokens, api, runner), icon="alert_shield", accent="rose")
         self.gr_detail = DetailPage(tokens, GR_TITLE, GrEntriesSection(tokens, api, runner), icon="receipt", accent="emerald")
-        self.details = {"nem": self.nem_detail, "ready": self.ready_detail, "aging": self.aging_detail, "gr": self.gr_detail}
+        self.details = {"nem": self.nem_detail, "backorder": self.backorder_detail, "ready": self.ready_detail, "aging": self.aging_detail, "gr": self.gr_detail}
         for page in self.details.values():
             self.detail_stack.addWidget(page)
             page.session_expired.connect(self.session_expired)
@@ -401,13 +408,13 @@ class CardsDashboardPage(QWidget, Themed):
             self.grid.takeAt(0)
         for i, card in enumerate(self.cards):
             self.grid.addWidget(card, i // columns, i % columns)
-        for c in range(4):
+        for c in range(5):
             self.grid.setColumnStretch(c, 1 if c < columns else 0)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         w = self.width()
-        self._layout_cards(4 if w >= FOUR_COLUMNS_FROM else 2 if w >= TWO_COLUMNS_FROM else 1)
+        self._layout_cards(next(columns for width, columns in COLUMNS_FROM if w >= width))
 
     #  navigation 
     @property
@@ -470,7 +477,7 @@ class CardsDashboardPage(QWidget, Themed):
         self._show_date()
         for card in self.cards:
             card.set_loading()
-        for card, fetch in ((self.nem_card, self._api.list_nem_delays), (self.ready_card, self._api.list_incoming_qc_ready),
+        for card, fetch in ((self.nem_card, self._api.list_nem_delays), (self.backorder_card, self._api.list_backorders), (self.ready_card, self._api.list_incoming_qc_ready),
                             (self.aging_card, self._api.list_incoming_qc_aging), (self.gr_card, self._api.list_gr_pending)):
             self._runner.submit(lambda fetch=fetch: fetch(page=1, page_size=1),
                                 lambda data, card=card: self._counted(generation, card, data),
@@ -486,8 +493,12 @@ class CardsDashboardPage(QWidget, Themed):
                 card.chip.hide()                                # nothing verified yet is not the same as "all clear"
         elif card is self.aging_card:
             self._count_aging(data)
+        elif card is self.backorder_card and not data.synced:
+            card.set_count(data.total or None, "Run the receipt sync")
+            card.chip.setVisible(True)
+            card.chip.set_state("info", LINKS_NOT_SYNCED)
         else:
-            card.set_count(data.total)
+            card.set_count(data.total, BACKORDER_CAPTION if card is self.backorder_card else None)
         self._arrived(card, data)
 
     def _count_aging(self, data) -> None:
@@ -515,6 +526,8 @@ class CardsDashboardPage(QWidget, Themed):
         if key == "aging":
             label = "" if record.verified else " (Unverified)"
             return record.alert, f"{duration_text(record.seconds_in_stage)} in {record.stage}{label}"
+        if key == "backorder":
+            return record.number, f"{duration_text(record.pending_seconds)} pending"
         return record.number, f"{record.days_pending:,} day{'' if record.days_pending == 1 else 's'} pending"
 
     def _arrived(self, card: DashboardCard, data) -> None:
@@ -528,7 +541,7 @@ class CardsDashboardPage(QWidget, Themed):
             row.show_record(reference or "No number", first.supplier or "No supplier", measure, first.link is not None)
         else:
             self._first.pop(card.key, None)
-            state = sync_state(data.sync)[0] if card is self.aging_card else None
+            state = sync_state(data.sync)[0] if card is self.aging_card else LINKS_NOT_SYNCED if card is self.backorder_card and not data.synced else None
             row.show_record(state or "Nothing waiting", "", "", False)
         self._answered()
 

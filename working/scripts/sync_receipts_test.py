@@ -19,7 +19,6 @@ from odoo_test_http_receipts import OdooTestHttpReceiptReader  # noqa: E402
 from run_dev_server import _Refused  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
 from sync_purchase_orders_test import (  # noqa: E402
-    DEFAULT_PAGE_SIZE,
     EXIT_FATAL,
     EXIT_OK,
     EXIT_USAGE,
@@ -56,7 +55,8 @@ from app.sync.provider import ProviderError  # noqa: E402
 from app.sync.reconcile import Approval
 from app.sync.service import SyncRefused, SyncService  # noqa: E402
 
-MAX_PAGES, MAX_RECORDS = 2000, 300_000
+DEFAULT_PAGE_SIZE = 50                     # with the backorder link, some replies of 100 receipts are cut short by the server
+MAX_PAGES, MAX_RECORDS = 6000, 300_000     # 6000 pages of 50 reach the record limit
 
 
 RECONCILE_SWITCH = "SYNC_RECONCILIATION"

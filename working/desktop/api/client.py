@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 import httpx
-from desktop.api import aging_models, gr_models, incoming_models, models, nem_models
+from desktop.api import aging_models, backorder_models, gr_models, incoming_models, models, nem_models
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
 from desktop.config import DEFAULT_BACKEND_URL, is_loopback_host, validate_backend_url
@@ -136,7 +136,7 @@ class ApiClient:
     def list_departments(self) -> list[models.DepartmentRow]:
         return models.parse_list(self._request("GET", "/admin/departments"), models.parse_department_row)
 
-    #  the four lists (read-only)
+    #  the five lists (read-only)
     @staticmethod
     def _list_params(page: int, page_size: int, company: str | None) -> dict:
         if company is None:                                   # both companies
@@ -150,6 +150,12 @@ class ApiClient:
             raise RejectedRequest()
         params = self._list_params(page, page_size, company)
         return nem_models.parse_nem_page(self._request("GET", "/purchases/receipts/nem-delayed", params=params))
+
+    def list_backorders(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> backorder_models.BackorderPage:
+        if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
+            raise RejectedRequest()
+        params = self._list_params(page, page_size, company)
+        return backorder_models.parse_backorder_page(self._request("GET", "/purchases/receipts/backorders", params=params))
 
     def list_gr_pending(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> gr_models.GrPage:
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:

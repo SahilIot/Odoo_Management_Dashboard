@@ -12,8 +12,8 @@ class Section:
     department: str | None = None
 
 DASHBOARD = Section("dashboard", "Dashboard", KIND_DASHBOARD)
-# the shortcuts to the four detail pages; the key is the card's key
-OPERATIONS = (Section("nem", "Delayed Orders", KIND_OPERATION), Section("ready", "Ready Receipts", KIND_OPERATION),
+# the shortcuts to the five detail pages; the key is the card's key
+OPERATIONS = (Section("nem", "Delayed Orders", KIND_OPERATION), Section("backorder", "Backorders", KIND_OPERATION), Section("ready", "Ready Receipts", KIND_OPERATION),
               Section("aging", "Stage Aging", KIND_OPERATION), Section("gr", "GR Pending", KIND_OPERATION))
 
 def sections_for(user: models.CurrentUser) -> list[Section]:
