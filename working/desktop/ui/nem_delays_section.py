@@ -16,7 +16,6 @@ EMPTY_TEXT = "No Ready NEM or NEI PO receipt has a Delay Count of 5 or more."
 
 
 def ist_date(iso_utc: str | None) -> str:
-    """'2026-12-06T08:00:00Z' -> '2026-12-06' as the calendar date in Asia/Kolkata. Missing or unreadable -> a dash."""
     moment = parse_utc(iso_utc)
     return DASH if moment is None else (moment + IST).date().isoformat()
 

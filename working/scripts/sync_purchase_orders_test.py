@@ -1,6 +1,5 @@
 
 from __future__ import annotations
-
 import argparse
 import getpass
 import os
@@ -52,31 +51,23 @@ def plan_lines(page_size: int) -> list[str]:
 
 
 class _CountingProvider:
-   
     source_environment = "TEST"
-
     def __init__(self, inner):
         self._inner, self.batches, self.fetched = inner, 0, 0
-
     def discover_fields(self, model):
         return self._inner.discover_fields(model)
-
     def lookup(self, *args, **kwargs):
         return self._inner.lookup(*args, **kwargs)
-
     def fetch_page(self, *args, **kwargs):
         page = self._inner.fetch_page(*args, **kwargs)
         self.batches += 1
         self.fetched += len(page.records)
         return page
 
-
 def _ask(prompt: str, input_fn: Callable[[str], str]) -> str:
     return input_fn(prompt).strip()
 
-
 def check_database(engine) -> str | None:
-   
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1")).scalar_one()
@@ -87,7 +78,6 @@ def check_database(engine) -> str | None:
                 "(the migrations may not have been applied). Nothing was sent to Odoo.")
     return None
 
-
 def load_config(environ: Mapping[str, str]):
     dash = {k: v for k, v in environ.items() if isinstance(k, str) and k.upper().startswith("DASHBOARD_")}
     settings = load_dashboard_settings(dash)
@@ -95,7 +85,6 @@ def load_config(environ: Mapping[str, str]):
         raise _Refused("Only the development environment is supported by this TEST synchronisation.")
     _check_database_url(settings.require_database_url())
     return settings
-
 
 def summarise_local(sf, web_base: str | None, run_id: int, out) -> dict:
     with sf() as s:
@@ -109,7 +98,6 @@ def summarise_local(sf, web_base: str | None, run_id: int, out) -> dict:
         print(line, file=out)
     return {"stored": stored}
 
-
 def main(argv=None, **kwargs) -> int:
     err = kwargs.get("err") or sys.stderr
     try:
@@ -117,7 +105,6 @@ def main(argv=None, **kwargs) -> int:
     except (EOFError, KeyboardInterrupt):
         print("\nInput ended or the run was interrupted. Stopped.", file=err)
         return EXIT_FATAL
-
 
 def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_factory=OdooTestHttpPurchaseReader,
          version_fn=fetch_version, engine_factory=make_engine, environ=None, out=None, err=None, require_tty=True) -> int:
@@ -166,7 +153,6 @@ def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_fac
         return _interactive(args, settings, engine, input_fn, getpass_fn, transport_factory, version_fn, out, err)
     finally:
         engine.dispose()
-
 
 def _interactive(args, settings, engine, input_fn, getpass_fn, transport_factory, version_fn, out, err) -> int:
     print("Local database check passed. Nothing has been sent to Odoo yet.", file=out)
@@ -246,7 +232,6 @@ def _interactive(args, settings, engine, input_fn, getpass_fn, transport_factory
         return EXIT_OK if complete else EXIT_FATAL
     finally:
         secret = None  # noqa: F841
-
 
 if __name__ == "__main__":
     sys.exit(main())

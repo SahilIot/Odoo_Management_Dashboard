@@ -1,14 +1,10 @@
-
 from __future__ import annotations
-
 import re
 from dataclasses import dataclass
 from typing import Mapping, Sequence
-
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QFontMetricsF, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QWidget)
-
 from desktop.ui.clean import style_table
 from desktop.ui.fonts import figures
 from desktop.ui.formatting import split_stamp
@@ -21,7 +17,6 @@ TEXT, REFERENCE, MUTED, BADGE, FIGURE, STAMP, LINK = "text", "reference", "muted
 PAD = 12
 ELASTIC_WEIGHT, ELASTIC_SHRINK = 1.0, 0.65           # columns of running text give way first when the window is narrow
 
-
 @dataclass(frozen=True)
 class Column:
 
@@ -29,7 +24,6 @@ class Column:
     weight: float = 1.0
     minimum: int = 80
     fixed: bool = False
-
 
 @dataclass(frozen=True)
 class Cell:
@@ -49,9 +43,7 @@ class Cell:
             item.setData(role, value)
         return item
 
-
 def column_widths(columns: Sequence[Column], available: int) -> list[int]:
-
     room = max(0, available - sum(c.minimum for c in columns if c.fixed))
     loose = [i for i, c in enumerate(columns) if not c.fixed]
     out = [float(c.minimum) for c in columns]
@@ -74,15 +66,12 @@ def column_widths(columns: Sequence[Column], available: int) -> list[int]:
         widths[loose[0]] += max(0, available - sum(widths))
     return widths
 
-
 class RecordDelegate(QStyledItemDelegate):
     def __init__(self, table: "RecordTable"):
         super().__init__(table)
         self._table = table
-
     def sizeHint(self, _option, _index) -> QSize:  # noqa: N802
         return QSize(60, int(self._table.tokens["row_height"]))
-
     # helpers 
     def _font(self, base: QFont, size: str = "font_body", weight: str = "weight_regular") -> QFont:
         t = self._table.tokens
@@ -200,12 +189,8 @@ class RecordDelegate(QStyledItemDelegate):
         if box.width() >= width + 20:
             draw_icon(p, "external", QRectF(box.left() + width + 6 + (1 if hovered else 0), box.center().y() - 7, 13, 13), ink("accent").name(), 1.9)
 
-
 class RecordTable(QTableWidget, Themed):
-    """Rows of read-only records. ``open_requested(row)`` is emitted when Enter is pressed on a row."""
-
     open_requested = Signal(int)
-
     def __init__(self, tokens: Tokens, columns: Sequence[Column], name: str, accessible_name: str, parent: QWidget | None = None):
         super().__init__(0, len(columns), parent)
         self._init_theme(tokens)
@@ -266,7 +251,6 @@ class RecordTable(QTableWidget, Themed):
         self._fit_header(widths)
 
     def _fit_header(self, widths: Sequence[int]) -> None:
-        """High enough for the column title that needs the most lines at these widths."""
         font = QFont(self.font())
         font.setPointSizeF(float(self.tokens["font_caption"]))
         font.setWeight(QFont.Weight(int(self.tokens["weight_semibold"])))

@@ -37,7 +37,6 @@ class IncomingItem:
     waiting_since: datetime | None
     company: str
 
-
 @dataclass(frozen=True)
 class IncomingPage:
     items: tuple[IncomingItem, ...]
@@ -58,7 +57,6 @@ def _products(session: Session, scope: DepartmentScope, ids: list[int]) -> dict[
         if pid is not None and product is not None and pid[0] in out and product[1] not in out[pid[0]]:
             out[pid[0]].append(product[1])
     return out
-
 
 def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
             company: str | None = None, history: str = VERIFIED) -> IncomingPage:

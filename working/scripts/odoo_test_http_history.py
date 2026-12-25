@@ -24,20 +24,16 @@ _HOST, _PORT = _base.PINNED_HOST_PORT.split(":")
 _ERRORS = {"odoo.exceptions.AccessDenied": ("auth_failed", "Odoo did not accept the database, user id or API key."),
            "odoo.exceptions.AccessError": ("access_denied", "The account is not allowed to read this history.")}
 
-
 def _is_id(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MAX_ID
-
 
 def _ids(values: Any) -> list[int]:
     if not isinstance(values, list) or not 1 <= len(values) <= MAX_IDS or not all(_is_id(v) for v in values):
         raise ProviderError("bad_request", "Between 1 and 100 record ids are needed.")
     return list(values)
 
-
 def _bad_reply() -> ProviderError:
     return ProviderError("bad_response", "The Odoo response could not be read.")
-
 
 def _extract(row: Any) -> HistoryMessage:
     if not isinstance(row, dict) or not _is_id(row.get("id")):

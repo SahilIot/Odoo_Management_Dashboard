@@ -7,7 +7,6 @@ from app.purchases.rules import valid_record_id
 MODEL = "purchase.order"
 LINK_NOT_CONFIGURED = "The Odoo web address is not configured (set DASHBOARD_ODOO_WEB_URL), so links are disabled."
 
-
 def _record_url(base: str | None, model: str, record_id: object) -> str | None:
     if base is None or not valid_record_id(record_id):
         return None

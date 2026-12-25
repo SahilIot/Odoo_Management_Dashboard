@@ -8,7 +8,7 @@ DEFAULT_CONNECT_TIMEOUT_SECONDS = 5
 DEFAULT_STATEMENT_TIMEOUT_MS = 5000
 
 class DatabaseConfigurationError(Exception):
-    """The database address is not a PostgreSQL address. The message never contains the address."""
+    pass
     
 def make_engine(database_url: str, *, connect_timeout: int = DEFAULT_CONNECT_TIMEOUT_SECONDS,
                 statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS) -> Engine:

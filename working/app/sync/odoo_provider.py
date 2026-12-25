@@ -47,7 +47,6 @@ SAFE_ERROR_MESSAGES: dict[str, str] = {
     "model_unavailable": "The model is not available on the Odoo server.",
 }
 
-
 def valid_odoo_datetime(value: object) -> bool:
     if not isinstance(value, str) or not _ODOO_DATETIME.fullmatch(value):
         return False
@@ -57,14 +56,11 @@ def valid_odoo_datetime(value: object) -> bool:
         return False
     return True
 
-
 def _plain_int(value: object, minimum: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
 
-
 class RpcTransport(Protocol):
     def call(self, model: str, method: str, args: list, kwargs: dict) -> Any: ...
-
 
 class OdooReadOnlyProvider:
     source_environment = "TEST"
@@ -143,14 +139,12 @@ class OdooReadOnlyProvider:
             raise ProviderError("bad_response", "Unexpected record response.")
         return Page(records=[restrict_relations(model, r) for r in rows[:limit]], has_more=len(rows) > limit)
 
-
 def lookup_shape(model: str, ids: list[int], *, scoped: bool, include_inactive: bool) -> tuple[list, list[str]]:
     domain = [list(t) if isinstance(t, list) else t for t in RECEIPT_DOMAIN_FILTERS.get(model, [])] if scoped else []
     domain.append(["id", "in", list(ids)])
     if include_inactive:
         domain.append(["active", "in", [True, False]])      # naming the field stops Odoo hiding archived records
     return domain, ["id", "active"] if include_inactive else ["id"]
-
 
 def is_lookup_request(model: str, domain: Any, kwargs: dict) -> bool:
     if model not in RECONCILE_MODELS or not isinstance(domain, list):
@@ -167,7 +161,6 @@ def is_lookup_request(model: str, domain: Any, kwargs: dict) -> bool:
                              lookup_shape(model, ids, scoped=False, include_inactive=False),
                              lookup_shape(model, ids, scoped=False, include_inactive=True)))
 
-
 def enforce_approved_list(model: str, fields: tuple[str, ...]) -> None:
     if not isinstance(model, str) or model not in ALLOWED_MODELS:
         raise ProviderError("model_not_allowed", SAFE_ERROR_MESSAGES["model_not_allowed"])
@@ -180,10 +173,8 @@ def enforce_approved_list(model: str, fields: tuple[str, ...]) -> None:
     if any(not isinstance(f, str) or f not in allowed for f in fields):
         raise ProviderError("field_not_approved", "A requested field is not on the approved list for this model.")
 
-
 def _bad_request() -> ProviderError:
     return ProviderError("bad_request", SAFE_ERROR_MESSAGES["bad_request"])
-
 
 def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
     if not isinstance(args, list) or not isinstance(kwargs, dict):

@@ -7,7 +7,6 @@ from desktop.api.models import CurrentUser
 PENDING_TEXT = "Business data integration pending"
 PENDING_DETAIL = "The backend does not provide business-data endpoints for this section yet. Nothing is shown here."
 
-
 def plain_label(text: str = "", *, object_name: str = "", bold: bool = False) -> QLabel:
     label = QLabel(text)
     label.setTextFormat(Qt.PlainText)                    # data is never interpreted as markup
@@ -20,7 +19,6 @@ def plain_label(text: str = "", *, object_name: str = "", bold: bool = False) ->
         font.setPointSize(font.pointSize() + 3)
         label.setFont(font)
     return label
-
 
 class DashboardPage(QWidget):
     def __init__(self, user: CurrentUser, parent: QWidget | None = None):

@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
@@ -24,7 +23,6 @@ NOT_FATAL = frozenset({"api_error", "bad_response"})
 
 VERIFIED, OTHER_PREVIOUS, NO_CHANGE = "verified", "ready_from_other", "no_change"
 
-
 @dataclass(frozen=True)
 class HistoryMessage:
     message_id: int
@@ -32,11 +30,9 @@ class HistoryMessage:
     changes: tuple[tuple[int, str, str], ...] = ()      # (tracking id, old status label, new status label)
     readable: bool = True
 
-
 class HistoryProvider(Protocol):
     def message_ids(self, picking_ids: list[int]) -> dict[int, int]: ...             # message id -> picking id
     def messages(self, message_ids: list[int]) -> list[HistoryMessage]: ...
-
 
 @dataclass(frozen=True)
 class Outcome:
@@ -48,7 +44,6 @@ class Outcome:
     from_state: str | None = None
     message_id: int | None = None
 
-
 @dataclass
 class HistoryReport:
     targets: int = 0
@@ -58,13 +53,11 @@ class HistoryReport:
     error_code: str | None = None                        # set when the step stopped early
     written: Counter = field(default_factory=Counter)    # filled by apply()
 
-
 @dataclass(frozen=True)
 class _Target:
     picking_id: int
     checked: int | None
     verified: bool
-
 
 def _targets(session: Session, run_id: int | None) -> list[_Target]:
     stmt = (select(OdooRecord.odoo_id, OdooRecord.data).where(OdooRecord.source_environment == SOURCE_TEST,
@@ -86,7 +79,6 @@ def _targets(session: Session, run_id: int | None) -> list[_Target]:
         out.append(_Target(pid, row.history_checked_message_id if held else None,
                            held and row.ready_origin == ORIGIN_SOURCE_HISTORY))
     return out
-
 
 def _evaluate(target: _Target, messages: list[HistoryMessage], now: datetime) -> tuple[Outcome | None, str | None]:
     newest = max(m.message_id for m in messages)
@@ -116,7 +108,6 @@ def _evaluate(target: _Target, messages: list[HistoryMessage], now: datetime) ->
         return Outcome(target.picking_id, OTHER_PREVIOUS, newest, target.checked), None
     return Outcome(target.picking_id, VERIFIED, newest, target.checked, when, old, message_id), None
 
-
 def _batches(pending: list[tuple[_Target, list[int]]]):
     group, size = [], 0
     for target, ids in pending:
@@ -127,7 +118,6 @@ def _batches(pending: list[tuple[_Target, list[int]]]):
         size += len(ids)
     if group:
         yield group
-
 
 def collect(session_factory: sessionmaker[Session], provider: HistoryProvider, run_id: int | None,
             heartbeat: Callable[[], None], clock: Callable[[], datetime]) -> HistoryReport:
@@ -185,7 +175,6 @@ def collect(session_factory: sessionmaker[Session], provider: HistoryProvider, r
     except Exception as exc:                 # the text could hold source data: only the type name is kept
         report.error_code = f"internal_error:{type(exc).__name__}"
     return report
-
 
 def apply(session: Session, report: HistoryReport, observed_at: datetime) -> None:
     for o in report.outcomes:

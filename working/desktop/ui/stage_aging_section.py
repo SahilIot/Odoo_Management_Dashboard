@@ -27,7 +27,6 @@ NOT_SYNCED, SYNC_FAILED, NOT_RECORDED = "Not synced yet", "Sync failed", "Sync s
 
 
 def sync_state(sync, company: str = ANY) -> tuple[str | None, str, bool]:
-    """(state, the companies it is about, whether the last attempt failed). The state is None when there is nothing to say."""
     shown = [s for s in sync if company in (ANY, s.company)]
     failed = any(s.last_failed for s in shown)
     for state, value in ((NOT_SYNCED, NEVER_SYNCED), (SYNC_FAILED, None), (NOT_RECORDED, SYNC_UNKNOWN)):

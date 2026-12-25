@@ -14,7 +14,6 @@ STATE_LABELS = {"draft": "RFQ", "sent": "RFQ Sent", "to approve": "To Approve", 
                 "done": "Locked", "cancel": "Cancelled"}
 MAX_NAME_LENGTH = 128
 
-
 def group_of(state: str | None) -> str:
     return STATE_GROUP.get(state, GROUP_OTHER) if isinstance(state, str) else GROUP_OTHER
 

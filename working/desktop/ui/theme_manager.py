@@ -1,43 +1,32 @@
 
 from __future__ import annotations
-
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QStyleFactory
-
 from desktop.ui.fonts import load_fonts
 from desktop.ui.shell import shell_stylesheet
 from desktop.ui.theme import THEME_LIGHT, THEME_NAMES, build_palette, build_stylesheet, get_tokens
 
 STYLE_NAME = "Fusion"
-
-
 class ThemeManager(QObject):
     theme_changed = Signal(str)
-
     def __init__(self, initial: str = THEME_LIGHT, parent: QObject | None = None):
         super().__init__(parent)
         get_tokens(initial)                      # refuses unknown names
         self._name = initial
         self._app: QApplication | None = None
-
     @property
     def name(self) -> str:
         return self._name
-
     @property
     def tokens(self):
         return get_tokens(self._name)
-
     @property
     def installed(self) -> bool:
         return self._app is not None
-
     def stylesheet(self) -> str:
-       
         return build_stylesheet(self.tokens) + shell_stylesheet(self.tokens)
 
     def install(self, app: QApplication) -> None:
-       
         style = QStyleFactory.create(STYLE_NAME)
         if style is not None:
             app.setStyle(style)
@@ -46,7 +35,6 @@ class ThemeManager(QObject):
         self._apply()
 
     def set_theme(self, name: str) -> bool:
-     
         if name not in THEME_NAMES:
             raise ValueError(f"unknown theme {name!r}; expected one of {THEME_NAMES}")
         if name == self._name:

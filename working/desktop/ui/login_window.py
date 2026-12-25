@@ -15,10 +15,8 @@ from desktop.workers import TaskRunner
 GENERIC_FAILURE = "Sign-in failed. Check your details and try again."
 MAX_USERNAME, MAX_PASSWORD = 256, 1024                      # same limits as the backend
 
-
 MESSAGE_ERROR, MESSAGE_INFO = "error", "info"
 KIND_ICONS = {MESSAGE_ERROR: ("warning", "overdue"), MESSAGE_INFO: ("info", "info")}
-
 
 class MessageLabel(QLabel):
     def __init__(self, icon: _IconLabel, parent: QWidget | None = None):
@@ -44,7 +42,6 @@ class MessageLabel(QLabel):
     def setText(self, text: str) -> None:  # noqa: N802
         super().setText(text)
         self._icon.setVisible(bool(text))
-
 
 class LoginWindow(QWidget):
     signed_in = Signal(object)                              # CurrentUser

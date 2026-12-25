@@ -1,6 +1,5 @@
 
 from __future__ import annotations
-
 from desktop.api.incoming_models import ORIGIN_SOURCE_HISTORY
 from desktop.ui.nem_delays_section import ist_date
 from desktop.ui.table_section import ANY, DASH, LINK_COLUMN_WIDTH, RECENT_DATES, SERVICE_ORDER, TableSection, duration_text, ist_datetime

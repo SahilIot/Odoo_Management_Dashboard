@@ -5,7 +5,6 @@ from urllib.parse import urlsplit
 DEFAULT_BACKEND_URL = "http://127.0.0.1:8000"
 LOOPBACK_NAMES = ("localhost",)
 
-
 class BackendUrlError(ValueError):
    pass
 

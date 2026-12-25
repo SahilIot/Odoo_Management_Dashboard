@@ -1,6 +1,5 @@
 
 from __future__ import annotations
-
 import os
 import sys
 from collections import defaultdict
@@ -16,7 +15,6 @@ from app.db.session import make_engine, make_session_factory  # noqa: E402
 from app.models.sync import OdooRecord  # noqa: E402
 from sync_purchase_orders_test import load_config  # noqa: E402
 
-
 def parse(value) -> datetime | None:
     if not isinstance(value, str):
         return None
@@ -24,7 +22,6 @@ def parse(value) -> datetime | None:
         return datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)   # Odoo stores UTC
     except ValueError:
         return None
-
 
 def main() -> int:
     settings = load_config(os.environ)
@@ -47,7 +44,6 @@ def main() -> int:
     print(f"\nTotal cached receipts: {sum(len(v) for v in groups.values())}")
     engine.dispose()
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

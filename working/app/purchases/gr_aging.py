@@ -17,7 +17,6 @@ PENDING_STATES = ("draft", "waiting", "confirmed", "assigned")
 
 _COMPANY_BY_TYPE = {name.casefold(): company for name, company in GR_OPERATION_COMPANIES.items()}
 
-
 def company_of(picking_type: tuple[int, str] | None) -> str | None:
     if picking_type is None:
         return None
@@ -40,7 +39,6 @@ class GrEntry:
     destination: tuple[int, str] | None
     company: str
 
-
 def to_gr(row) -> GrEntry | None:
     if not rules.valid_record_id(row.odoo_id):
         return None
@@ -53,10 +51,8 @@ def to_gr(row) -> GrEntry | None:
                    destination=rules.relation_pair(d.get("location_dest_id")),
                    company=company_of(rules.relation_pair(d.get("picking_type_id"))))
 
-
 def age_of(r: GrEntry, now: datetime) -> timedelta:
     return utc(now) - r.created
-
 
 @dataclass(frozen=True)
 class GrPage:
@@ -64,7 +60,6 @@ class GrPage:
     total: int
     truncated: bool
     as_of: datetime | None
-
 
 def load(session: Session, scope: DepartmentScope) -> ReceiptList:
     # The database drops rows that are not pending; ``to_gr`` below still decides.
@@ -74,10 +69,8 @@ def load(session: Session, scope: DepartmentScope) -> ReceiptList:
     found.sort(key=lambda r: (r.created, r.id))                                  # oldest first, then by id
     return ReceiptList(tuple(found), cut, receipt_cache.receipt_as_of(session, scope))
 
-
 def get_gr_cache(request: Request) -> ReceiptListCache:
     return app_cache(request, "purchase_gr_cache", load)
-
 
 def listing(cache: ReceiptListCache, session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
             company: str | None = None) -> GrPage:

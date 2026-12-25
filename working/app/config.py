@@ -110,7 +110,6 @@ def _any_odoo_variable(env) -> bool:
 
 def load_settings(environ: dict[str, str] | None = None) -> Settings:
     env = os.environ if environ is None else environ
-
     raw_timeout = (env.get("ODOO_TIMEOUT") or "30").strip()
     try:
         timeout = float(raw_timeout)

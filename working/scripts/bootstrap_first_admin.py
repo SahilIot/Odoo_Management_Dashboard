@@ -1,6 +1,5 @@
-
+# Purpose is to create the first admin account when setting up the dashboard for the first time.
 from __future__ import annotations
-
 import getpass
 import importlib.util
 import io
@@ -15,14 +14,12 @@ if _ROOT not in sys.path:
 
 EXIT_OK, EXIT_CONFIG, EXIT_REFUSED, EXIT_DATABASE = 0, 2, 3, 4
 
-
 def _load_launcher():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_dev_server.py")
     spec = importlib.util.spec_from_file_location("run_dev_server_for_bootstrap", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
 
 def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None,
          input_fn: Callable[[str], str] = input, getpass_fn: Callable[[str], str] = getpass.getpass,
@@ -99,7 +96,6 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         return EXIT_DATABASE
     finally:
         engine.dispose()
-
 
 if __name__ == "__main__":
     sys.exit(main())

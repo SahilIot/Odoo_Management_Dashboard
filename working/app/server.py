@@ -47,20 +47,16 @@ class _EngineHolder:
         if engine is not None:
             engine.dispose()
 
-
 # A rejected request is described briefly: never the submitted values, and never more than a small fixed size.
 _MAX_ERRORS, _MAX_LOC_PARTS, _MAX_TEXT = 10, 6, 200
 _FIELD_NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
-
 
 def _safe_error(error: dict) -> dict:
     loc = [str(p) if _FIELD_NAME.fullmatch(str(p)) else "<omitted>" for p in error.get("loc", ())[:_MAX_LOC_PARTS]]
     return {"loc": loc, "msg": str(error.get("msg", ""))[:_MAX_TEXT], "type": str(error.get("type", ""))[:_MAX_TEXT]}
 
-
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
 
 _QUIET_ROUTES = frozenset({"/health", "/health/ready"})
 _GENERIC_500 = b'{"detail":"Internal server error"}'
@@ -107,7 +103,6 @@ class RequestLogMiddleware:
             level = 20
         safe_log.log_event("http", level, "request", method=safe_log.safe_method(scope.get("method")), route=route,
                            status=status, duration_ms=safe_log.elapsed_ms(start))
-
 
 def create_app(settings: DashboardSettings, *, engine_factory: EngineFactory = make_engine,
                clock: Callable[[], datetime] = _utcnow, token_ttl_seconds: int = DEFAULT_TTL_SECONDS) -> FastAPI:
@@ -184,7 +179,6 @@ def create_app(settings: DashboardSettings, *, engine_factory: EngineFactory = m
         return JSONResponse({"status": "ready"}, headers=_NO_STORE)
 
     return app
-
 
 def serve(settings: DashboardSettings) -> None:  # pragma: no cover - thin wrapper, tested with a stub
     import uvicorn

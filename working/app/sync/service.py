@@ -182,7 +182,6 @@ class SyncService:
 
     def _close_run(self, run_id: int, model: str, mode: str, status: str, counts: dict, report: dict | None,
                    approval: Approval | None, history: "ready_history.HistoryReport | None" = None) -> None:
-        """One fenced transaction: tracking, removals, run status. All of it happens, or none of it."""
         with self._sf() as s:
             try:
                 self._fence(s, run_id)

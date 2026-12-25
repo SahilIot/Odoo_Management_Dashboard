@@ -15,7 +15,6 @@ REQUIRED_STATE = "assigned"                # Odoo state "assigned" is shown as R
 MIN_DELAY_COUNT = 5                        # "5 or greater": a count of exactly 5 is included
 
 def company_of(picking_type: tuple[int, str] | None) -> str | None:
-    """"NEM" or "NEI" for that company's PO receipts operation type; ``None`` for every other type."""
     if picking_type is None:
         return None
     return COMPANY_BY_OPERATION_TYPE.get(picking_type[1].rsplit(": ", 1)[-1].strip())

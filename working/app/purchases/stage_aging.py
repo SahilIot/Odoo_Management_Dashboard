@@ -19,7 +19,6 @@ from app.sync.approved_fields import QUALITY_COMPANIES
 MIN_STAGE = timedelta(hours=72)          # "3 days or more": exactly 72 hours qualifies
 STAGE = "quality.alert.stage"
 
-
 @dataclass(frozen=True)
 class AgingItem:
     id: int
@@ -35,18 +34,15 @@ class AgingItem:
     verified: bool
     company: str | None
 
-
 @dataclass(frozen=True)
 class AgingPage:
     items: tuple[AgingItem, ...]
     total: int
     as_of: datetime | None
 
-
 def closing_stage_ids(session: Session, scope: DepartmentScope) -> set[int]:
     stmt = scoped_incoming_alert_records(scope).where(OdooRecord.model == STAGE)
     return {r.odoo_id for r in session.scalars(stmt) if isinstance(r.data, dict) and r.data.get("done") is True}
-
 
 def _cached_data(session: Session, scoped, model: str, ids: list[int]) -> dict[int, dict]:
     if not ids:
@@ -54,17 +50,14 @@ def _cached_data(session: Session, scoped, model: str, ids: list[int]) -> dict[i
     stmt = scoped.where(OdooRecord.model == model, OdooRecord.odoo_id.in_(ids))
     return {r.odoo_id: r.data for r in session.scalars(stmt) if isinstance(r.data, dict)}
 
-
 def _successful_syncs(session: Session) -> list[tuple[datetime, datetime]]:
     return [(started, finished or started) for started, finished in session.execute(select(SyncRun.started_at, SyncRun.finished_at).where(
         SyncRun.source_environment == SOURCE_TEST, SyncRun.model == alert_tracking.ALERT,
         SyncRun.status == STATUS_SUCCESS).order_by(SyncRun.id))]
 
-
 def _company(data: dict) -> str | None:
     ref = rules.relation_pair(data.get("company_id"))
     return QUALITY_COMPANIES.get(ref[1]) if ref else None
-
 
 def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
             company: str | None = None) -> AgingPage:

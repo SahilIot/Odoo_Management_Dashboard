@@ -78,7 +78,6 @@ COLOR_KEYS = tuple(_LIGHT_COLORS)
 
 
 def get_tokens(name: str) -> Mapping[str, str | float | int]:
-    """The (read-only) token set of one theme. Unknown names are an error, never a silent fallback."""
     try:
         return _THEMES[name]
     except (KeyError, TypeError):
@@ -86,7 +85,6 @@ def get_tokens(name: str) -> Mapping[str, str | float | int]:
 
 
 def state_colors(tokens: Mapping[str, object], state: str) -> tuple[str, str, str]:
-    """(foreground, soft background, border) of one semantic state."""
     if state not in STATES:
         raise ValueError(f"unknown state {state!r}; expected one of {STATES}")
     return str(tokens[state]), str(tokens[f"{state}_soft"]), str(tokens[f"{state}_border"])
@@ -94,7 +92,6 @@ def state_colors(tokens: Mapping[str, object], state: str) -> tuple[str, str, st
 
 # contrast 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
-
 
 def relative_luminance(color: str) -> float:
     if not isinstance(color, str) or not _HEX.match(color):
@@ -106,12 +103,10 @@ def relative_luminance(color: str) -> float:
 
     return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
 
-
 def contrast_ratio(foreground: str, background: str) -> float:
     a, b = relative_luminance(foreground), relative_luminance(background)
     light, dark = max(a, b), min(a, b)
     return (light + 0.05) / (dark + 0.05)
-
 
 def _requirements() -> list[tuple[str, str, float, str]]:
     req: list[tuple[str, str, float, str]] = []
@@ -151,7 +146,6 @@ def _requirements() -> list[tuple[str, str, float, str]]:
 
 
 def validate_theme(tokens: Mapping[str, object]) -> list[str]:
-   
     problems: list[str] = []
     for fg, bg, minimum, what in _requirements():
         ratio = contrast_ratio(str(tokens[fg]), str(tokens[bg]))
@@ -159,14 +153,11 @@ def validate_theme(tokens: Mapping[str, object]) -> list[str]:
             problems.append(f"{what}: {fg} {tokens[fg]} on {bg} {tokens[bg]} is {ratio:.2f}:1, needs {minimum}:1")
     return problems
 
-
 def missing_or_extra_keys(a: Mapping[str, object], b: Mapping[str, object]) -> tuple[set[str], set[str]]:
     return set(a) - set(b), set(b) - set(a)
 
-
 # palette 
 def build_palette(tokens: Mapping[str, object]) -> QPalette:
-    
     p = QPalette()
     for role, key in ((QPalette.Window, "bg"), (QPalette.WindowText, "text"), (QPalette.Base, "surface"),
                       (QPalette.AlternateBase, "surface_alt"), (QPalette.Text, "text"), (QPalette.Button, "button_secondary_bg"),
@@ -223,7 +214,5 @@ QScrollBar::handle:horizontal { background: ${border_strong}; border-radius: 5px
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 """)
 
-
 def build_stylesheet(tokens: Mapping[str, object]) -> str:
-
     return _APP_QSS.substitute({**tokens, "font_family": FONT_FAMILY}).strip() + "\n"

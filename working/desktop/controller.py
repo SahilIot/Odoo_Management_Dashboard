@@ -13,7 +13,6 @@ LOGOUT_NOTICE = "You have been signed out."
 LOGOUT_OFFLINE_NOTICE = "Signed out on this computer. The backend could not be reached to revoke the session; it expires on its own within 30 days."
 EXPIRED_NOTICE = "Your session has ended. Please sign in again."
 
-
 class AppController(QObject):
     def __init__(self, api: ApiClient, runner: TaskRunner | None = None, parent: QObject | None = None,
                  theme: ThemeManager | None = None):

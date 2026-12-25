@@ -1,6 +1,5 @@
 
 from __future__ import annotations
-
 import argparse
 import datetime as _dt
 import getpass
@@ -60,18 +59,14 @@ EXPECTED_LINKS = (
     ("purchase.order.line", "move_ids", "stock.move"),
 )
 
-
 class DiscoveryError(Exception):
-    """Every message is fixed text: it never contains the key, the database, the user id or text sent by the server."""
-
+    pass
 
 class RefusedDestination(DiscoveryError):
     pass
 
-
 #  destination and transport
 def check_destination(environment: str, url: str, allow_insecure_http: bool = False) -> str:
-    """Return the canonical base address, or raise RefusedDestination. Runs before anything is typed or sent."""
     if environment not in ENVIRONMENTS:
         raise RefusedDestination("The environment must be exactly 'test' or 'production'.")
     if not isinstance(url, str) or not url or len(url) > 300 or any(ord(c) <= 32 or ord(c) >= 127 for c in url):
@@ -102,15 +97,12 @@ def check_destination(environment: str, url: str, allow_insecure_http: bool = Fa
         return INSECURE_URL
     return f"https://{host}" + (f":{port}" if port else "")
 
-
 def build_tls_context() -> ssl.SSLContext:
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     return context
 
-
 class _VerifyingTransport(xmlrpc.client.SafeTransport):
-
     def __init__(self, timeout: float = TIMEOUT_SECONDS, max_bytes: int = MAX_RESPONSE_BYTES):
         super().__init__(context=build_tls_context())
         self.accept_gzip_encoding = False
@@ -132,7 +124,6 @@ class _VerifyingTransport(xmlrpc.client.SafeTransport):
 
 
 class _PlainTransport(xmlrpc.client.Transport):
-
     def __init__(self, timeout: float = TIMEOUT_SECONDS, max_bytes: int = MAX_RESPONSE_BYTES):
         super().__init__()
         self.accept_gzip_encoding = False
@@ -145,14 +136,12 @@ class _PlainTransport(xmlrpc.client.Transport):
 
     parse_response = _VerifyingTransport.parse_response
 
-
 def default_proxy_factory(endpoint: str) -> Any:
     if endpoint.startswith("https://"):
         return xmlrpc.client.ServerProxy(endpoint, transport=_VerifyingTransport(), allow_none=False)
     if endpoint.startswith(INSECURE_URL + "/"):                                    # exactly the approved test address
         return xmlrpc.client.ServerProxy(endpoint, transport=_PlainTransport(), allow_none=False)
     raise RefusedDestination("This endpoint may not be used.")
-
 
 class MetadataReader:
     __slots__ = ("_base", "_db", "_uid", "_key", "_factory", "_proxies")
@@ -259,9 +248,7 @@ class MetadataReader:
 def _norm(text: Any) -> str:
     return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
 
-
 def analyse(fields: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    
     exact, similar = [], []
     for name in sorted(fields):
         n_label, n_name = _norm(fields[name].get("string")), _norm(name)
@@ -281,14 +268,12 @@ def analyse(fields: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "relevant_fields_missing": [n for n in rel if n not in fields],
     }
 
-
 def analyse_model(model: str, fields: dict[str, dict[str, Any]]) -> dict[str, Any]:
     rel = RELEVANT_FIELDS[model]
     quantity = {n: fields[n] for n in sorted(fields) if ("qty" in n or "quantity" in n) and fields[n].get("type") in
                 ("float", "integer", "monetary")}
     return {"relevant_fields_present": {n: fields[n] for n in rel if n in fields},
             "relevant_fields_missing": [n for n in rel if n not in fields], "quantity_candidates": quantity}
-
 
 def analyse_relationships(per_model: dict[str, dict[str, dict[str, Any]]]) -> dict[str, Any]:
     links = []
@@ -318,7 +303,6 @@ def analyse_relationships(per_model: dict[str, dict[str, dict[str, Any]]]) -> di
         "picking_state_selection": picking.get("state", {}).get("selection"),
     }
 
-
 def build_report(environment: str, transport: str, version: dict[str, Any], per_model: dict[str, dict[str, dict[str, Any]]],
                  unavailable: dict[str, str]) -> dict[str, Any]:
     models: dict[str, Any] = {}
@@ -341,7 +325,6 @@ def build_report(environment: str, transport: str, version: dict[str, Any], per_
         "relationships": analyse_relationships(per_model),
     }
 
-
 #  report file
 def check_report_path(path: str) -> str:
     if not isinstance(path, str) or not path.strip() or "\x00" in path:
@@ -352,7 +335,6 @@ def check_report_path(path: str) -> str:
     if not os.path.isdir(os.path.dirname(full)):
         raise DiscoveryError("The folder for the report does not exist.")
     return full
-
 
 def write_report_atomically(path: str, report: dict[str, Any]) -> None:
  
@@ -380,7 +362,6 @@ def write_report_atomically(path: str, report: dict[str, Any]) -> None:
         except OSError:
             pass
 
-
 #  command line
 def build_parser() -> argparse.ArgumentParser:
     # There is deliberately no argument that could carry a key, password, user id or database name.
@@ -392,7 +373,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--execute", action="store_true", help="Really contact the server. Without it nothing is sent.")
     p.add_argument("--json-out", default=None, help="Optional new file for the report (never overwritten).")
     return p
-
 
 def run(argv: list[str], *, input_fn: Callable[[str], str] = input, getpass_fn: Callable[[str], str] = getpass.getpass,
         isatty: Callable[[], bool] | None = None, proxy_factory: Callable[[str], Any] | None = None,

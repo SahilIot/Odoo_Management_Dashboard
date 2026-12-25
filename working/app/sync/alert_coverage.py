@@ -13,18 +13,15 @@ KEY = "companies"                                    # stored beside the reconci
 UNRECORDED_COMPANIES = ("NEM",)
 YES, NO, UNKNOWN = "yes", "no", "unknown"
 
-
 @dataclass(frozen=True)
 class CompanySync:
     company: str
     synced: str                                      # has a successful sync ever covered this company: yes, no or unknown
     last_failed: bool                                # the latest attempt failed or did not complete
 
-
 def record(session: Session, run_id: int) -> None:
     run = session.get(SyncRun, run_id)
     run.reconcile_report = {**(run.reconcile_report or {}), KEY: list(COMPANIES)}
-
 
 def statuses(session: Session) -> tuple[CompanySync, ...]:
     runs = session.execute(select(SyncRun.model, SyncRun.status, SyncRun.reconcile_report[KEY]).where(

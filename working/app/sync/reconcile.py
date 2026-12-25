@@ -32,20 +32,16 @@ class Approval:
     remove_labelled: bool = False                       # archived and out_of_scope records listed in the report
     unknown_ids: frozenset[int] = field(default_factory=frozenset)
 
-
 def _live(model: str):
     return (OdooRecord.source_environment == SOURCE_TEST, OdooRecord.model == model, OdooRecord.removed_at.is_(None))
-
 
 def not_removed(model: str, id_column):
     return ~select(OdooRecord.id).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.model == model,
                                         OdooRecord.odoo_id == id_column, OdooRecord.removed_at.is_not(None)).exists()
 
-
 def candidates(session: Session, model: str, run_id: int) -> list[int]:
     return list(session.scalars(select(OdooRecord.odoo_id).where(
         *_live(model), or_(OdooRecord.last_run_id.is_(None), OdooRecord.last_run_id < run_id)).order_by(OdooRecord.odoo_id)))
-
 
 def _lookup(provider, model: str, ids: list[int], *, scoped: bool, include_inactive: bool) -> dict[int, dict]:
     found: dict[int, dict] = {}
@@ -58,7 +54,6 @@ def _lookup(provider, model: str, ids: list[int], *, scoped: bool, include_inact
                 raise ProviderError("bad_response", "A lookup returned an unexpected record.")
             found[record_id] = row
     return found
-
 
 def inspect(session_factory, provider, model: str, run_id: int, records_seen: int, pass_clean: bool, catalog,
             heartbeat) -> dict:
@@ -103,14 +98,12 @@ def inspect(session_factory, provider, model: str, run_id: int, records_seen: in
         report["items"].append([record_id, label])
     return report
 
-
 def latest_report_id(session: Session, model: str, before_run_id: int | None = None) -> int | None:
     stmt = select(func.max(SyncRun.id)).where(SyncRun.source_environment == SOURCE_TEST, SyncRun.model == model,
                                               SyncRun.reconcile_status.is_not(None))
     if before_run_id is not None:
         stmt = stmt.where(SyncRun.id < before_run_id)
     return session.scalar(stmt)
-
 
 def approved_report(session: Session, approval: Approval, before_run_id: int | None = None) -> dict | None:
     if approval.model not in RECONCILE_MODELS or latest_report_id(session, approval.model, before_run_id) != approval.report_id:
@@ -119,7 +112,6 @@ def approved_report(session: Session, approval: Approval, before_run_id: int | N
     if run is None or run.model != approval.model or run.reconcile_status == RECONCILE_BLOCKED:
         return None
     return run.reconcile_report
-
 
 def describe(session: Session, model: str, report: dict, only: set[int] | None = None) -> list[str]:
     items = [(i, label) for i, label in report["items"] if only is None or i in only]
@@ -134,7 +126,6 @@ def describe(session: Session, model: str, report: dict, only: set[int] | None =
         seen = f"{row.last_synced_at:%Y-%m-%d %H:%M} UTC" if row is not None else "never"
         lines.append(f"id {record_id}  {label}  {name}  last returned {seen}")
     return lines
-
 
 def record_outcome(session: Session, run: SyncRun, report: dict, approval: Approval | None, now: datetime) -> None:
     status, removed, refused = RECONCILE_BLOCKED if report["blocked"] else RECONCILE_REPORTED, [], None

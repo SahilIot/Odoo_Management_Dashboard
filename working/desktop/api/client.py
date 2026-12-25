@@ -48,8 +48,7 @@ class ApiClient:
             return self._token
 
     def forget_token(self) -> None:
-        """Drops the in-memory token without contacting the server."""
-        self._set_token(None)
+       pass
 
     def close(self) -> None:
         self._set_token(None)

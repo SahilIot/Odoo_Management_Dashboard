@@ -1,44 +1,5 @@
-"""Verify the field definitions of purchase.order on the internal TEST server over PLAIN HTTP. Metadata only.
 
-    python3 -B scripts/verify_purchase_metadata_http.py                       (dry run: shows the plan, sends nothing)
-    python3 -B scripts/verify_purchase_metadata_http.py --execute --json-out REPORT.json
-    python3 -B scripts/verify_purchase_metadata_http.py --preflight-only     (keyless version check only)
-
-TEST ONLY. The destination is pinned to exactly http://192.168.1.4:8080 and cannot be changed. Plain HTTP means
-the database name, the user id and the API key cross the network WITHOUT ENCRYPTION and can be read by anyone on
-the network path. You accepted that risk for the TEST server only (docs/test_http_transport_decision.md). Use a
-dedicated read-only account and a dedicated API key, never the account password, and revoke the key afterwards.
-For anything else use scripts/verify_purchase_metadata.py (HTTPS only). Production is never reachable from here.
-This script has NOT been run against any server.
-
-Exactly two requests are sent, in this order:
-  1. common.version()        keyless: no credentials. Sent before you are asked for the API key.
-  2. fields_get on purchase.order with these attributes: string, type, readonly, required, relation,
-     selection, store, searchable, sortable.
-No authenticate call is made (so no login is sent), and search_read, record reads, counts, access checks and
-every other method are impossible: the transport (scripts/odoo_test_http.py) refuses them before any request.
-
---preflight-only: sends exactly ONE keyless request, common.version(), to the same pinned address and then
-stops. It requires the same typed YES and the same typed risk sentence, an interactive terminal, and nothing
-else: it never asks for a database name, a user id or an API key, never sends credentials, never calls
-fields_get or any other method, never creates a report (--json-out is refused with it) and exits at once. It
-shows whether the server answered and the version it reports. Use it first to prove the route works.
-
-Every real run requires, in this order: --execute and --json-out, an interactive terminal, the typed database
-name and user id, the typed word YES, and the typed sentence I ACCEPT PLAIN HTTP FOR TEST. The API key is
-requested last, with hidden input. Nothing is read from files, environment variables or arguments, and nothing
-is stored. The key and the database name are never printed, logged or saved, and error messages are fixed text.
-The report file is created with exclusive creation and owner-only permissions, and holds field metadata only
-(no key, no database name, no user id).
-
-Limits: 60 seconds per request and for a whole reply; replies over 32 MB are refused; redirects are never
-followed; the report records that the transport was NOT encrypted.
-
-Exit codes: 0 all requested attributes obtained, 1 stopped or failed, 2 usage error,
-3 finished but some requested attributes were unavailable.
-"""
 from __future__ import annotations
-
 import argparse
 import getpass
 import os
@@ -57,7 +18,6 @@ from odoo_test_http import (MAX_RESPONSE_BYTES, MAX_UID, PINNED_BASE_URL, TIMEOU
 from verify_purchase_metadata import (EXIT_FATAL, EXIT_OK, EXIT_USAGE, FIELD_ATTRIBUTES, METHOD, MODEL,  # noqa: E402
                                       PendingReport, ReportError, analyse, check_report_destination,
                                       exit_code_for, render)
-
 ACK_PHRASE = "I ACCEPT PLAIN HTTP FOR TEST"
 MAX_UID_ATTEMPTS = 3
 HTTP_RISK_NOTE = (
@@ -65,9 +25,7 @@ HTTP_RISK_NOTE = (
     "traffic between this computer and the server can read them and use the key until it is revoked."
 )
 
-
 def parse_uid(raw: str) -> tuple[int | None, str | None]:
-    """ASCII digits only, 1 to 2147483647, no sign, no leading zero, no spaces. Never raises."""
     text = raw.strip()
     if not text:
         return None, "A user id is required."
@@ -105,7 +63,6 @@ def preflight_plan_lines() -> list[str]:
 
 
 def _run_preflight_only(input_fn, version_fn, out, err, require_tty) -> int:
-    """Keyless version check and nothing more. It has no access to the key prompt, the transport or a report."""
     if require_tty and not sys.stdin.isatty():
         print("Run this in an interactive terminal so the typed confirmations cannot be scripted.", file=err)
         return EXIT_FATAL

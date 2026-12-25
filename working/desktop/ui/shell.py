@@ -60,10 +60,8 @@ QProgressBar::chunk { background: ${accent}; border-radius: 2px; }
 def shell_stylesheet(tokens: Tokens) -> str:
     return _SHELL_QSS.substitute({k: v for k, v in tokens.items()}).strip() + "\n"
 
-
 #  eliding label 
 class ElidedLabel(QLabel):
-
     def __init__(self, text: str = "", parent: QWidget | None = None):
         super().__init__(text, parent)
         self.setTextFormat(Qt.PlainText)
@@ -91,12 +89,9 @@ class ElidedLabel(QLabel):
                                   self.foregroundRole())
         p.end()
 
-
 #  sidebar 
 class NavDelegate(QStyledItemDelegate):
-
     ROW_HEIGHT = 42
-
     def __init__(self, tokens_provider: Callable[[], Tokens], parent=None):
         super().__init__(parent)
         self._tokens = tokens_provider
@@ -104,7 +99,6 @@ class NavDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option, index) -> QSize:  # noqa: N802
         return QSize(RAIL_WIDTH if self.rail else SIDEBAR_WIDTH, self.ROW_HEIGHT)
-
     def paint(self, painter: QPainter, option, index) -> None:
         t = self._tokens()
         selected = bool(option.state & QStyle.State_Selected)
@@ -170,11 +164,8 @@ class NavDelegate(QStyledItemDelegate):
         painter.drawText(pill, int(Qt.AlignCenter), text)
         return width + 8
 
-
 class Sidebar(QListWidget):
-
     chosen = Signal(int)                                  # a row was clicked or activated, also when it already was the current one
-
     def __init__(self, tokens_provider: Callable[[], Tokens], parent: QWidget | None = None, *, name: str = "sidebar",
                  accessible_name: str = "Main navigation"):
         super().__init__(parent)
@@ -220,9 +211,7 @@ class Sidebar(QListWidget):
             self.item(i).setSizeHint(QSize(width, NavDelegate.ROW_HEIGHT))
         self.viewport().update()
 
-
 class BrandMark(QWidget, Themed):
-
     def __init__(self, tokens: Tokens, size: int = 34, parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -242,11 +231,8 @@ class BrandMark(QWidget, Themed):
     def _restyle(self) -> None:
         self.update()
 
-
 class NavPanel(QFrame, Themed):
-
     collapse_clicked = Signal()
-
     def __init__(self, sidebar: Sidebar, tokens: Tokens, parent: QWidget | None = None, operations: Sidebar | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -316,9 +302,7 @@ class NavPanel(QFrame, Themed):
 
 # header 
 class IdentityLabel(ElidedLabel):
-
     SEPARATOR = "  |  "
-
     def __init__(self, text: str, tokens: Tokens, parent: QWidget | None = None):
         super().__init__(text, parent)
         self._tokens = tokens
@@ -356,7 +340,6 @@ class IdentityLabel(ElidedLabel):
 
 
 class Avatar(QWidget, Themed):
-
     def __init__(self, name: str, tokens: Tokens, size: int = 36, parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -380,11 +363,8 @@ class Avatar(QWidget, Themed):
     def _restyle(self) -> None:
         self.update()
 
-
 class HeaderBar(QFrame, Themed):
-
     HEIGHT = 64
-
     def __init__(self, tokens: Tokens, identity_text: str, current_theme: str = "light", parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)

@@ -33,10 +33,8 @@ COMPANY_OPTIONS = ((ANY, "All companies"), ("NEM", "NEM"), ("NEI", "NEI"))
 NO_COMPANY_TEXT = "No {company} record is listed in this section. Choose All companies to see every record."
 RECENT_DATES = ((ANY, "Any date"), ("7", "Last 7 days"), ("30", "Last 30 days"), ("older", "Older than 30 days"))
 
-
 def default_opener(url: str) -> bool:
     return QDesktopServices.openUrl(QUrl(url))
-
 
 def as_of_text(as_of: str | None) -> str:
     if not as_of:
@@ -44,23 +42,17 @@ def as_of_text(as_of: str | None) -> str:
     shown = stamp_ist(as_of)                             # the same clock as every other time on the page
     return "Cached data (time unreadable)" if shown is None else f"Cached data as of {shown}"
 
-
 def ist_datetime(iso_utc: str | None) -> str:
-    
     moment = parse_utc(iso_utc)
     return DASH if moment is None else (moment + IST).strftime("%Y-%m-%d %H:%M") + " IST"
 
-
 def duration_text(seconds: int) -> str:
-   
     minutes = max(0, int(seconds)) // 60
     days, rest = divmod(minutes, 1440)
     hours, mins = divmod(rest, 60)
     return f"{days} d {hours} h" if days else f"{hours} h {mins} m"
 
-
 def link_item(text: str, record_id: int, tokens: Tokens) -> QTableWidgetItem:
-   
     item = QTableWidgetItem(text)
     item.setFlags(item.flags() & ~Qt.ItemIsEditable)
     font = QFont(item.font())
@@ -72,16 +64,13 @@ def link_item(text: str, record_id: int, tokens: Tokens) -> QTableWidgetItem:
     item.setToolTip(LINK_HINT)
     return item
 
-
 def order_id_at(table, row: int, column: int = 0) -> int | None:
     item = table.item(row, column)
     value = item.data(Qt.UserRole) if item is not None else None
     return value if type(value) is int and value > 0 else None
 
-
 @dataclass(frozen=True)
 class View:
-  
     text: str = ""
     status: str = ANY
     dates: str = ANY
@@ -97,10 +86,7 @@ class View:
     def active(self) -> bool:
         return self.narrows or self.order != SERVICE_ORDER
 
-
 class MessagePanel(QFrame, Themed):
-   
-
     KINDS = {"notice": ("info", "info"), "error": ("warning", "overdue"), "empty": ("success", "normal"), "nothing": ("search", "neutral"),
              "unsynced": ("info", "info")}
 
@@ -150,13 +136,9 @@ class MessagePanel(QFrame, Themed):
         self.setStyleSheet(f"QFrame#message_panel {{ {ground} border-top-left-radius: {t['radius_lg']}px; border-top-right-radius: {t['radius_lg']}px; }}")
         self.label.setStyleSheet(f"color: {t['text'] if not self.fills else t['text_secondary']}; font-size: {t['font_body']}pt; background: transparent;")
 
-
 class TableSection(QWidget, Themed):
- 
-
     session_expired = Signal()
     updated = Signal()                                   # the total or the visible rows changed (also after a failure)
-
     OBJECT_NAME = ""
     NAME = ""                                            # prefix of the object names of the parts
     HEADING = ""
@@ -473,7 +455,6 @@ class TableSection(QWidget, Themed):
             self.open_row(row)
 
     def open_row(self, row: int) -> bool:
-        """Open the record of this table row in the source system. The link is re-validated against the row's own record id."""
         record_id = order_id_at(self.table, row, self.open_column)
         match = next((o for o in self.rows if o.id == record_id), None) if record_id is not None else None
         if match is None or match.link is None:

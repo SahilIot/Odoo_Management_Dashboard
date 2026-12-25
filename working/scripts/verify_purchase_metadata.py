@@ -1,42 +1,5 @@
-"""Verify the field definitions of ONE Odoo model, purchase.order, over HTTPS. Metadata only.
 
-    python3 -B scripts/verify_purchase_metadata.py                        (dry run: shows the plan, sends nothing)
-    python3 -B scripts/verify_purchase_metadata.py --execute --json-out REPORT.json
-
-Nothing is sent unless --execute is given. This script has NOT been run against any server.
-
-What it sends (see plan_lines(); that text is also what the dry run prints):
-  1. common.version()                                - the keyless preflight. No credentials are sent.
-  2. common.authenticate(database, login, API key)   - required by the transport; Odoo may log a login entry.
-  3. fields_get on purchase.order, asking for exactly these attributes:
-     string, type, readonly, required, relation, selection, store, searchable, sortable.
-The preflight runs BEFORE the API key is requested. It proves that the HTTPS address answers and that its
-certificate chain and host name verify, using the same verifying TLS context as the transport
-(app.sync.rpc_transport.build_tls_context: certificate required, host name checked, TLS 1.2 or newer). If it
-fails, the run stops: no key is requested, no report file is created and nothing else is sent.
-It reads no records, counts nothing, searches nothing and checks no create/write/delete permission.
-
-Transport and credentials:
-  * The credentialed calls use only app.sync.rpc_transport.OdooXmlRpcTransport. It refuses any address that is not https://,
-    verifies the certificate chain and the host name, and allows only fields_get / search_read on the five
-    approved models. This script can only ever ask for fields_get on purchase.order.
-  * The old verification script and the old connector are not used, and the plain-HTTP test address is
-    refused because the scheme must be https.
-  * The server address, database name, login and API key are typed at prompts (the key with hidden input).
-    Nothing is read from files, environment variables or arguments. The key is never printed, logged, stored
-    or put in a report or an error message; error messages are fixed text.
-  * This script cannot tell a test server from a production server. You confirm that the address is the TEST
-    server by typing TEST. Use a dedicated test account.
-
-Report file (--json-out): created with exclusive creation (an existing file or link is never overwritten or
-followed), owner-only permissions (0600). It holds field metadata and the host name only: no key, no login,
-no database name.
-
-Exit codes: 0 all requested attributes obtained, 1 stopped or failed, 2 usage error,
-3 finished but some requested attributes were unavailable.
-"""
 from __future__ import annotations
-
 import argparse
 import getpass
 import json
@@ -94,12 +57,10 @@ NOT_VERIFIED = (
 
 
 class ReportError(Exception):
-    """Fixed-text problem with the report file."""
+    pass
 
-
-# ---- address ------------------------------------------------------------------------------------------
+# address
 def parse_https_base_url(text: str) -> tuple[str | None, str | None]:
-    """Return (canonical https base address, None) or (None, fixed message). Never raises, never echoes the input."""
     text = text.strip()
     if not text:
         return None, "The server address is required."
@@ -120,19 +81,15 @@ def parse_https_base_url(text: str) -> tuple[str | None, str | None]:
     return f"https://{shown}" + (f":{parts.port}" if parts.port is not None else ""), None
 
 
-# ---- keyless preflight ----------------------------------------------------------------------------------
+# keyless preflight 
 class _VerifyingTransport(xmlrpc.client.SafeTransport):
-    """HTTPS transport with the project's verifying TLS context and a time limit. Nothing else."""
-
     def __init__(self, timeout: float):
         super().__init__(context=build_tls_context())
         self._timeout = timeout
-
     def make_connection(self, host):  # type: ignore[override]
         conn = super().make_connection(host)
         conn.timeout = self._timeout
         return conn
-
 
 def _clean_version(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
@@ -151,12 +108,7 @@ def _clean_version(raw: Any) -> dict[str, Any]:
         raise ProviderError("bad_response", "The version reply held none of the expected entries.")
     return out
 
-
 def version_preflight(base_url: str, timeout: float = DEFAULT_TIMEOUT) -> dict[str, Any]:
-    """Keyless common.version() over verified HTTPS. Takes no credentials: none exist in this function.
-
-    Raises ProviderError with fixed text only. The server's own text is never copied into a message.
-    """
     try:
         require_secure_transport(base_url)
     except InsecureTransportError:
@@ -183,9 +135,8 @@ def version_preflight(base_url: str, timeout: float = DEFAULT_TIMEOUT) -> dict[s
         raise ProviderError("connection_failed", "The Odoo server could not be reached.") from None
 
 
-# ---- report file ----------------------------------------------------------------------------------------
+#  report file 
 def check_report_destination(path_text: str) -> str:
-    """Return the destination path if a new file could be created there. Creates nothing. Raises ReportError."""
     if not isinstance(path_text, str) or not path_text.strip() or "\x00" in path_text:
         raise ReportError("The report path is empty or invalid.")
     dest = os.path.abspath(os.path.expanduser(path_text))
@@ -200,15 +151,11 @@ def check_report_destination(path_text: str) -> str:
         raise ReportError("The report folder is not writable.")
     return dest
 
-
 class PendingReport:
-    """Creates the file exclusively BEFORE any key is requested, fills it on success, removes it on failure."""
-
     def __init__(self, path_text: str):
         self._dest = check_report_destination(path_text)
         self._fd: int | None = None
         self._ident: tuple[int, int] | None = None
-
     def prepare(self) -> None:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         try:
@@ -240,7 +187,6 @@ class PendingReport:
             raise ReportError("The report could not be written; the file was removed.") from None
 
     def discard(self) -> None:
-        """Called at the end of every run. A file that was never filled is removed."""
         if self._fd is not None:
             try:
                 os.close(self._fd)
@@ -258,9 +204,8 @@ class PendingReport:
             pass
 
 
-# ---- analysis (pure functions) ----------------------------------------------------------------------------
+#  analysis (pure functions) 
 def clean_field(spec: Any) -> dict[str, Any]:
-    """Keep only requested attributes that arrived with a well-formed value. Anything else counts as unavailable."""
     out: dict[str, Any] = {}
     if not isinstance(spec, dict):
         return out
@@ -279,7 +224,6 @@ def clean_field(spec: Any) -> dict[str, Any]:
             out[attr] = value
     return out
 
-
 def _applicable(attr: str, field: dict[str, Any]) -> bool:
     if attr == "relation":
         return field.get("type") in RELATIONAL_TYPES
@@ -287,14 +231,7 @@ def _applicable(attr: str, field: dict[str, Any]) -> bool:
         return field.get("type") == "selection"
     return True
 
-
 def attribute_coverage(fields: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """For each requested attribute: how many fields it applies to, how many returned it, and a plain status.
-
-    "relation" applies to relational fields only and "selection" to selection fields only; every other
-    attribute applies to every field. A field whose "type" was not returned counts as unavailable for
-    "relation" and "selection" because their applicability cannot be decided.
-    """
     coverage: dict[str, dict[str, Any]] = {}
     for attr in FIELD_ATTRIBUTES:
         applicable = returned = 0
@@ -315,7 +252,6 @@ def attribute_coverage(fields: dict[str, dict[str, Any]]) -> dict[str, dict[str,
                           "status": status}
     return coverage
 
-
 def state_comparison(fields: dict[str, dict[str, Any]]) -> dict[str, Any]:
     state = fields.get("state")
     values = state.get("selection") if isinstance(state, dict) else None
@@ -326,7 +262,6 @@ def state_comparison(fields: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return {"checked": True, "observed": observed, "expected": list(EXPECTED_STATES),
             "expected_but_missing": [s for s in EXPECTED_STATES if s not in observed],
             "present_but_not_in_decision": [s for s in observed if s not in EXPECTED_STATES]}
-
 
 def candidate_review(fields: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     review: dict[str, dict[str, Any]] = {}
@@ -349,7 +284,6 @@ def candidate_review(fields: dict[str, dict[str, Any]]) -> dict[str, dict[str, A
                 notes.append(f"{attr} not returned")
         review[name] = {"present": True, "expected_type": expected_type, "observed": dict(field), "notes": notes}
     return review
-
 
 def analyse(raw: Any, host: str, version: dict[str, Any] | None = None) -> dict[str, Any]:
     if not isinstance(raw, dict) or not raw or len(raw) > MAX_FIELDS or not all(isinstance(k, str) for k in raw):
@@ -376,12 +310,10 @@ def analyse(raw: Any, host: str, version: dict[str, Any] | None = None) -> dict[
         "not_verified": list(NOT_VERIFIED),
     }
 
-
 def exit_code_for(result: dict) -> int:
     return EXIT_PARTIAL if result["attributes_unavailable"] else EXIT_OK
 
-
-# ---- text ----------------------------------------------------------------------------------------------
+# text 
 def plan_lines(host: str | None = None) -> list[str]:
     return [
         f"Server       : {host or '(typed at a prompt; must be https://)'}",
@@ -394,7 +326,6 @@ def plan_lines(host: str | None = None) -> list[str]:
         "No records are read, searched or counted. No create/write/unlink check is made. No other model is touched.",
         "Credentials: typed at prompts only (API key hidden); never read from a file, environment or argument.",
     ]
-
 
 def render(result: dict, out) -> None:
     p = lambda s="": print(s, file=out)  # noqa: E731
@@ -436,10 +367,9 @@ def render(result: dict, out) -> None:
         p("  - " + line)
 
 
-# ---- main ------------------------------------------------------------------------------------------------
+#  main 
 def _ask(prompt: str, input_fn: Callable[[str], str]) -> str:
     return input_fn(prompt).strip()
-
 
 def main(argv=None, **kwargs) -> int:
     err = kwargs.get("err") or sys.stderr
@@ -448,7 +378,6 @@ def main(argv=None, **kwargs) -> int:
     except (EOFError, KeyboardInterrupt):
         print("\nInput ended or the run was interrupted. Stopped.", file=err)
         return EXIT_FATAL
-
 
 def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_factory=OdooXmlRpcTransport,
          preflight_fn=version_preflight, out=None, err=None, require_tty=True) -> int:
@@ -551,7 +480,6 @@ def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_fac
         return exit_code_for(result)
     finally:
         report.discard()
-
 
 if __name__ == "__main__":
     sys.exit(main())

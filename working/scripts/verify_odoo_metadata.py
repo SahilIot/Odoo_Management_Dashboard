@@ -1,81 +1,5 @@
-#!/usr/bin/env python3
-"""Odoo metadata verification (Phase 2B). Review this file before you run it.
 
-ORDER OF EVENTS (nothing is sent to Odoo until step 3 is confirmed):
-  1. You are asked for the Odoo login (for your records only; it is never sent), the database name
-     and the Odoo user id. The user id is REQUIRED: digits 0-9 only, from 1 to 2147483647. An empty
-     or invalid answer is explained and you may retry, 3 attempts in total.
-  2. The exact request plan is shown, plus the side effects. You are then asked to type YES.
-  3. Only after YES AND after you type the environment name exactly as ODOO_ENV has it (test or
-     production): with --json-out, the report's temporary file is created first (so a folder that cannot
-     be written stops the run now), then the API key is requested with hidden input, and the requests
-     are sent. Any mismatch stops the script before the key is requested.
-
-WHAT IT SENDS to the Odoo address of the environment chosen by ODOO_ENV (test or production; see app/config.py):
-  1. common.version()                                  (no credentials)
-  2. For each of 5 models, 4 times: check_access_rights(<read|create|write|unlink>, raise_exception=False)
-  3. For each of 5 models: fields_get(attributes=[string, type, readonly, required, relation])
-This script never logs in: it makes no authentication request. The user id you supply is used directly.
-No business-record create, update or delete operation is performed, and no records are read,
-searched or counted.
-
-SIDE EFFECTS (not hidden):
-  * With --json-out, a new local report file with field metadata (no credentials, no login, no user id)
-    is created on this computer. The path is checked before anything is asked or sent: the folder must
-    exist and be writable and no file may be there. The report is first written under a temporary name
-    in the same folder and moved into place only when complete, so a half-written report is not left
-    behind. It is created with owner-only permissions where the operating system supports file modes.
-    An existing file is never overwritten. If the run does not finish, the temporary file is removed.
-  * Python itself may create __pycache__ folders with compiled .pyc files next to the project's modules
-    (app/__pycache__ and app/odoo/__pycache__) when the project folder is writable. They contain
-    compiled code only: no credentials and no report data. Start the script with `python3 -B` (or set
-    PYTHONDONTWRITEBYTECODE=1) so that Python does not create them. A read-only project folder also
-    prevents them, because Python skips the cache silently when it cannot write.
-  * Odoo or its web server may log the requests themselves; that is outside this script's control.
-
-USER ID ORDER: a missing or invalid user id stops the script before ANY request, including the
-common.version() request. The id is checked when it is typed and checked again before the first request.
-
-TIMEOUT: ODOO_TIMEOUT (seconds, 1 to 300, default 30) is validated when the script starts and is passed
-to the connector. Each network operation (connecting, sending, waiting for a reply) waits at most that
-long. It is not a limit for the whole run.
-
-EXIT CODES (also printed at the end of every completed run):
-  0  every model that exists was fully checked (4 access checks + field definitions). Models that
-     Odoo reports as not installed are listed separately and do not make a run fail.
-  1  stopped before or during the run: configuration, cancelled, invalid input, authentication,
-     connection or any other fatal error. No usable result.
-  2  command-line usage error (reserved by argparse).
-  3  PARTIAL: at least one model was fully checked and at least one model had failed checks.
-  4  NOTHING VERIFIED: no model could be fully checked (all failed, all missing, or a mix).
-  Permission findings (create/write/unlink = YES) are findings about the account. They print a
-  warning but never change the exit code.
-
-IDENTITY: the user id and the API key you type together decide which Odoo account the object calls
-run as. The login is never sent and is not checked against the user id, and the script sends no extra
-request to check, so make sure the user id is the right one.
-
-ENVIRONMENT: ODOO_ENV must be set to "test" or "production" (nothing is guessed). Test uses the
-approved test address over plain HTTP (warning shown). Production needs ODOO_PROD_URL, which must be
-https://, and certificates are always verified. Environment variables are used only to choose the
-environment and the address; the script refuses to run if the OTHER environment's credentials are set.
-
-CREDENTIALS: typed at the prompts only. The API key uses hidden input. Credentials are never read
-from a .env file or command-line arguments. The configuration loader may read the selected
-environment's ODOO_*_DB/USERNAME/PASSWORD variables into memory (and refuses to run if the OTHER
-environment's are set), but this script never uses them, never prints them and never saves them.
-The only file this script itself creates is the optional --json-out report (and its temporary file, which
-is removed). Python may additionally create __pycache__ folders (see SIDE EFFECTS). Use dedicated TEST
-credentials with test, production ones with production.
-
-Usage (from the project folder, in a terminal; -B stops Python from creating __pycache__ folders):
-    ODOO_ENV=test python3 -B scripts/verify_odoo_metadata.py --dry-run   # shows the plan, no prompts, sends nothing
-    ODOO_ENV=test python3 -B scripts/verify_odoo_metadata.py      # asks questions, shows the plan, asks YES
-    ODOO_ENV=test python3 -B scripts/verify_odoo_metadata.py --json-out /full/path/result.json   # also saves metadata
-Needs only the Python standard library.
-"""
 from __future__ import annotations
-
 import argparse
 import getpass
 import json
@@ -138,15 +62,10 @@ _REPORT_APPEARED = "A file with that name appeared while the checks were running
 
 
 class ReportError(Exception):
-    """The report file could not be prepared or saved. Messages are fixed text (no secret, no server text)."""
+   pass
 
 
 def check_report_destination(path_text: str) -> str | None:
-    """Return a message if a NEW report file cannot be created at this path, else None. Creates nothing.
-
-    The path is used as typed (a relative path is relative to the current folder). A file, directory or
-    symbolic link (even a broken one) that is already there counts as 'exists', so nothing is overwritten.
-    """
     if not path_text.strip() or "\x00" in path_text:
         return "The --json-out path is not valid: give a file name."
     path = Path(path_text)
@@ -164,21 +83,6 @@ def check_report_destination(path_text: str) -> str | None:
 
 
 class PendingReport:
-    """A report file that is prepared BEFORE any request is sent and published only when it is complete.
-
-    prepare()  creates an empty temporary file next to the final path (exclusive creation, owner-only mode).
-               This is the real writability test; it happens before the key is requested.
-    save()     first converts the results to JSON with exactly the options of the real write (a failure here
-               touches no file), writes them to the temporary file, checks that the temporary file is still
-               the one this run created (same device and inode, not a link), then publishes it under the final
-               name WITHOUT overwriting anything: a hard link that does not follow symbolic links, into the
-               folder that was resolved when the file was prepared (so a symbolic link that is retargeted later
-               cannot redirect the report). The link fails if the name exists. Where such hard links are
-               unavailable it falls back to an exclusive create of the final name and removes that file
-               again if writing fails.
-    discard()  removes the temporary file; safe to call at any time and any number of times.
-    """
-
     def __init__(self, path_text: str):
         self.path = Path(path_text)
         self._fd: int | None = None
@@ -284,12 +188,6 @@ class PendingReport:
 
 
 def parse_uid(raw: str):
-    """Return (uid, None) for a valid id, or (None, message) for ANY other input (an id is required).
-    Never raises.
-
-    Valid: ASCII digits, first digit 1-9, up to 2147483647, no sign, no decimal point, no leading zero,
-    no spaces inside. Empty and whitespace-only input are invalid: the id is required.
-    """
     text = raw.strip()
     if text == "":
         return None, "A user id is required. Type the numeric Odoo user id of the account that owns the API key."
@@ -306,14 +204,12 @@ def parse_uid(raw: str):
 def object_call_count() -> int:
     return len(APPROVED_MODELS) * (len(ACCESS_OPERATIONS) + 1)
 
-
 def environment_lines(environment: str) -> list[str]:
     if environment == ENV_TEST:
         return ["Environment : TEST (development and testing only). Use dedicated TEST credentials only; "
                 "never a production key."]
     return ["Environment : PRODUCTION (https, certificate verification on). Use a production key here only, "
             "never a test key."]
-
 
 def plan_lines(url: str = TEST_ODOO_URL, timeout: float | None = None) -> list[str]:
     timeout_line = [] if timeout is None else [
@@ -333,7 +229,6 @@ def plan_lines(url: str = TEST_ODOO_URL, timeout: float | None = None) -> list[s
         f"Total: {1 + object_call_count()} requests. No records are read, searched or counted.",
     ]
 
-
 def identity_lines(db: str, uid: int) -> list[str]:
     return [
         f"Database: {db}",
@@ -343,7 +238,6 @@ def identity_lines(db: str, uid: int) -> list[str]:
         "The login is NOT sent and is NOT used to check the user id. This script does not confirm that the user "
         "id belongs to that login, and sends no extra request to check. Make sure the user id is the right one.",
     ]
-
 
 def side_effect_lines(json_out: str | None, dry_run: bool = False) -> list[str]:
     lines = ["Side effects:",
@@ -370,12 +264,6 @@ def side_effect_lines(json_out: str | None, dry_run: bool = False) -> list[str]:
 
 
 def collect(connector: XmlRpcConnector, models=APPROVED_MODELS) -> dict:
-    """Run the approved checks. Connection and login failures abort; per-model problems are recorded.
-
-    Each model ends in exactly one status: "ok" (4 access checks and field definitions obtained),
-    "missing" (Odoo says the model does not exist here) or "failed" (a check did not complete).
-    The answers themselves (for example create = YES) are findings, not failures.
-    """
     env = connector.environment
     if connector.uid is None:    # BEFORE the first request: this script never logs in, so a user id is mandatory
         raise OdooConfigurationError("A user id is required; this script does not log in.")
@@ -430,16 +318,13 @@ def collect(connector: XmlRpcConnector, models=APPROVED_MODELS) -> dict:
     }
     return result
 
-
 def exit_code_for(result: dict) -> int:
-    """The exit-code policy for a completed run. Permission findings never change it."""
     summary = result["summary"]
     if summary["models_ok"] == 0:
         return EXIT_NOTHING_VERIFIED
     if summary["models_failed"] > 0:
         return EXIT_PARTIAL
     return EXIT_OK
-
 
 def render(result: dict, out) -> None:
     p = lambda s="": print(s, file=out)  # noqa: E731
@@ -486,20 +371,16 @@ def render(result: dict, out) -> None:
     p()
     p(f"Exit status {code}: {EXIT_MEANINGS[code]}. (Permission findings above do not affect the exit status.)")
 
-
 def _ask(prompt: str, input_fn) -> str:
     return input_fn(prompt).strip()
 
-
 def main(argv=None, **kwargs) -> int:
-    """Run the script. Closing the input (Ctrl-D) or pressing Ctrl-C stops it cleanly with exit code 1."""
     err = kwargs.get("err") or sys.stderr
     try:
         return _run(argv, **kwargs)
     except (EOFError, KeyboardInterrupt):
         print("\nInput ended or the run was interrupted. Stopped.", file=err)
         return EXIT_FATAL
-
 
 def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, connector_factory=XmlRpcConnector,
          out=None, err=None, require_tty=True, environ=None) -> int:

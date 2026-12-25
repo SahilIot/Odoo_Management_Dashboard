@@ -23,7 +23,6 @@ class BackorderRow:
     state_label: str
     link: str | None
 
-
 @dataclass(frozen=True)
 class BackorderPage:
     title: str
@@ -38,7 +37,6 @@ class BackorderPage:
     synced: bool
     link: LinkInfo
 
-
 def _row(data: Any, base: str | None) -> BackorderRow:
     d = _mapping(data)
     record_id, pending, company = _need(d, "id", int), _need(d, "pending_seconds", int), _need(d, "company", str)
@@ -48,7 +46,6 @@ def _row(data: Any, base: str | None) -> BackorderRow:
                         purchase_order=_name(d, "purchase_order"), supplier=_name(d, "supplier"), created=_need(d, "created", str),
                         pending_seconds=pending, state=_need(d, "state", str), state_label=_need(d, "state_label", str),
                         link=validate_record_link(d.get("record_url"), record_id, base, RECEIPT_MODEL))
-
 
 def parse_backorder_page(data: Any) -> BackorderPage:
     d = _mapping(data)

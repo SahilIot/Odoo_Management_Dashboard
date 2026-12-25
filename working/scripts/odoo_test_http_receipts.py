@@ -1,6 +1,5 @@
 
 from __future__ import annotations
-
 import os
 import sys
 from typing import Any
@@ -21,10 +20,8 @@ READ_METHODS = frozenset({"fields_get", "search_read"})
 MAX_LIMIT = 501
 MAX_ID = 2147483647
 
-
 def _is_id(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MAX_ID
-
 
 def check_search_read(model: str, args: Any, kwargs: Any) -> tuple[list, dict]:
    

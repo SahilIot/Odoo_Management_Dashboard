@@ -24,7 +24,7 @@ def _slot():
         _SLOTS.release()
 
 class PasswordPolicyError(ValueError):
-    """The message is fixed text and never contains the rejected password."""
+   pass
 
 def validate_password_policy(password: object, username: str | None = None) -> str:
     if not isinstance(password, str):

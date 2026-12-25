@@ -1,12 +1,9 @@
 
 from __future__ import annotations
-
 from typing import Mapping, Sequence
-
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit, QPushButton, QSizePolicy, QWidget
-
 from desktop.ui import motion
 from desktop.ui.fonts import figures
 from desktop.ui.icons import draw_icon, icon_pixmap, themed_icon
@@ -14,11 +11,9 @@ from desktop.ui.widgets import Themed
 
 Tokens = Mapping[str, object]
 
-
 def mix(a: str, b: str, amount: float) -> QColor:
     x, y, k = QColor(str(a)), QColor(str(b)), min(1.0, max(0.0, amount))
     return QColor(*(round(p + (q - p) * k) for p, q in ((x.red(), y.red()), (x.green(), y.green()), (x.blue(), y.blue()))))
-
 
 class Pulse(QTimer):
     def __init__(self, widget: QWidget):
@@ -37,7 +32,6 @@ class Pulse(QTimer):
         self._tick = (self._tick + 1) % 28
         self.phase = 1 - abs(self._tick / 14 - 1)
         self._widget.update()
-
 
 class CountLabel(QLabel):
     def __init__(self, tokens: Tokens, parent: QWidget | None = None):
@@ -124,9 +118,7 @@ class IconTile(QLabel):
         draw_icon(p, self._icon, box, str(self._tokens[self._role]))
         p.end()
 
-
 class RefreshButton(QPushButton, Themed):
-  
     def __init__(self, tokens: Tokens, accessible_name: str, parent: QWidget | None = None):
         super().__init__("Refresh", parent)
         self._init_theme(tokens)
@@ -180,9 +172,7 @@ class RefreshButton(QPushButton, Themed):
 
 
 class SearchField(QLineEdit, Themed):
-  
     searched = Signal(str)
-
     def __init__(self, tokens: Tokens, placeholder: str, parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -212,7 +202,6 @@ class SearchField(QLineEdit, Themed):
 
 
 class Dropdown(QComboBox, Themed):
-   
     def __init__(self, tokens: Tokens, name: str, options: Sequence[tuple[str, str]], parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -244,11 +233,8 @@ class Dropdown(QComboBox, Themed):
     def _restyle(self) -> None:
         self.update()
 
-
 class SkeletonTable(QWidget, Themed):
-
     ROWS = 7
-
     def __init__(self, tokens: Tokens, parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)

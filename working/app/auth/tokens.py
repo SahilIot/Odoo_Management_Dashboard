@@ -19,7 +19,7 @@ MAX_USER_ID = 2**63 - 1                                 # PostgreSQL BIGINT
 _REQUIRED = ["exp", "iat", "sub", "jti", "iss", "aud", "tv"]
 
 class TokenError(Exception):
-    """Any problem with a token. Deliberately carries no detail."""
+    pass
 
 @dataclass(frozen=True)
 class TokenClaims:

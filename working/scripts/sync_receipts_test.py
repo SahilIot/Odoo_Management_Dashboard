@@ -1,6 +1,5 @@
 
 from __future__ import annotations
-
 import argparse
 import getpass
 import os
@@ -58,7 +57,6 @@ from app.sync.service import SyncRefused, SyncService  # noqa: E402
 DEFAULT_PAGE_SIZE = 50                     # with the backorder link, some replies of 100 receipts are cut short by the server
 MAX_PAGES, MAX_RECORDS = 6000, 300_000     # 6000 pages of 50 reach the record limit
 
-
 RECONCILE_SWITCH = "SYNC_RECONCILIATION"
 MODEL_SETS = {"receipts": RECEIPT_MODELS, "quality": QUALITY_MODELS}
 
@@ -79,7 +77,6 @@ def plan_lines(page_size: int, models=RECEIPT_MODELS) -> list[str]:
         "Environment : DASHBOARD_JWT_SECRET and DASHBOARD_DEV_DATABASE_URL must be set (names only; values never shown)"]
     return lines
 
-
 def summarise_quality(sf, out) -> None:
     from datetime import datetime, timezone
 
@@ -91,7 +88,6 @@ def summarise_quality(sf, out) -> None:
             reconcile.not_removed("quality.alert", AlertStageTracking.alert_id))) or 0
         listed = stage_aging.listing(session, scope, datetime.now(timezone.utc), 1, 1).total
     print(f"Incoming Quality Alerts tracked: {tracked}; in their current stage for 72 hours or more (not Solved): {listed}", file=out)
-
 
 def summarise_local(sf, out) -> None:
     scope = DepartmentScope.for_user(Role.ADMINISTRATOR, None)
@@ -114,7 +110,6 @@ def summarise_local(sf, out) -> None:
     for company, page in split.items():
         print(f"  {company}: verified Ready for more than 48 hours: {page.total}; Historically Unverified: {page.unverified_total}", file=out)
 
-
 def summarise_history(results, out) -> None:
     for _, result in results:
         h = getattr(result, "history", None)
@@ -127,7 +122,6 @@ def summarise_history(results, out) -> None:
             print(f"  left unchanged, {reason}: {count}", file=out)
         if h.error_code:
             print(f"  History step stopped early: {h.error_code}. Stored times were kept; run the sync again.", file=out)
-
 
 def _approve(sf, args, input_fn, out, err) -> tuple[Approval | None, bool]:
     if args.apply is None:
@@ -167,7 +161,6 @@ def _approve(sf, args, input_fn, out, err) -> tuple[Approval | None, bool]:
         return None, False
     return Approval(model, args.apply, remove_labelled, args.unknown), True
 
-
 def print_reports(sf, results, out) -> None:
     for model, result in results:
         with sf() as session:
@@ -189,7 +182,6 @@ def print_reports(sf, results, out) -> None:
             for line in reconcile.describe(session, model, report):
                 print("  " + line, file=out)
 
-
 def main(argv=None, **kwargs) -> int:
     err = kwargs.get("err") or sys.stderr
     try:
@@ -197,7 +189,6 @@ def main(argv=None, **kwargs) -> int:
     except (EOFError, KeyboardInterrupt):
         print("\nInput ended or the run was interrupted. Stopped.", file=err)
         return EXIT_FATAL
-
 
 def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_factory=OdooTestHttpReceiptReader, version_fn=fetch_version,
          engine_factory=make_engine, environ=None, out=None, err=None, require_tty=True, history_factory=OdooTestHttpHistoryReader) -> int:
@@ -259,7 +250,6 @@ def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_fac
         return _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_fn, out, err, history_factory)
     finally:
         engine.dispose()
-
 
 def _interactive(args, engine, input_fn, getpass_fn, transport_factory, version_fn, out, err, history_factory) -> int:
     print("Local database check passed. Nothing has been sent to Odoo yet.", file=out)

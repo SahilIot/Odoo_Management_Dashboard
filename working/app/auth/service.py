@@ -21,7 +21,7 @@ EMAIL_RE = re.compile(r"[^@\s]{1,64}@[^@\s]{1,189}\.[^@\s]{2,}")
 UNSET: Any = object()
 
 class AuthenticationFailed(Exception):
-    """Generic: wrong credentials, unknown/locked/inactive account, bad or revoked token."""
+  pass
 
 class PermissionDenied(Exception):
     def __init__(self, reason: str):

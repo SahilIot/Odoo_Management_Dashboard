@@ -1,6 +1,5 @@
 
 from __future__ import annotations
-
 import argparse
 import getpass
 import json
@@ -34,9 +33,7 @@ KEYWORDS = re.compile(r"stage|transition|duration|track|state|status|date", re.I
 
 
 class Reader(MetadataReader):
-    """Adds exactly the two guarded read calls this investigation needs. Slots are unchanged, so the key stays private."""
     __slots__ = ()
-
     def _execute(self, model: str, method: str, args: list, kwargs: dict) -> Any:
         if method not in METHODS:
             raise DiscoveryError("Only fields_get and search_read are allowed.")
@@ -110,7 +107,6 @@ def field_summary(per_model: dict[str, dict[str, dict]]) -> dict[str, Any]:
 
 
 def usable(reader_fields: dict[str, dict], model: str) -> list[str]:
-    """The allowed fields that really exist on this server (a field that is not there is simply left out)."""
     return [f for f in SEARCH_READ_FIELDS[model] if (f in reader_fields.get(model, {}) or f == "id") and f != "duration_tracking"]
 
 
@@ -293,7 +289,6 @@ def investigate(reader: Reader, say: Callable[[str], None]) -> dict[str, Any]:
         "  (NOT a finding: the history could not be read, so absence is unknown)"))
     return report
 
-
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Read-only investigation of Quality Alert stages and stage-entry times.")
     p.add_argument("--environment", required=True, choices=("test", "production"))
@@ -303,7 +298,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json-out")
     p.add_argument("--show-server-error", action="store_true", help="also print the first 200 plain characters of Odoo's refusal text")
     return p
-
 
 def run(argv: list[str], *, input_fn=input, getpass_fn=getpass.getpass, isatty=None, proxy_factory=None, out=None, err=None) -> int:
     out, err = out or sys.stdout, err or sys.stderr

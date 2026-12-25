@@ -502,7 +502,6 @@ class CardsDashboardPage(QWidget, Themed):
         self._arrived(card, data)
 
     def _count_aging(self, data) -> None:
-        """A company that was never synchronised, or a failed sync, must not look like an empty list or "all clear"."""
         card, (state, names, failed) = self.aging_card, sync_state(data.sync)
         nothing_read = not data.total and state == NOT_SYNCED and all(s.synced == NEVER_SYNCED for s in data.sync)
         caption = {None: AGING_CAPTION, NOT_SYNCED: f"{names}: not synced yet" + (" · last sync failed" if failed else ""),

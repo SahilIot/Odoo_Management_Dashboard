@@ -1,12 +1,9 @@
 from __future__ import annotations
-
 from typing import Mapping
 
 Tokens = Mapping[str, object]
 
-
 def style_table(table, tokens: Tokens) -> None:
-    """One table look for every list: no grid, generous rows and a quiet tinted header."""
     t = tokens
     table.setShowGrid(False)
     table.setAlternatingRowColors(False)

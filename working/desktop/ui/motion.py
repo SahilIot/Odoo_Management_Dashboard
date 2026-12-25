@@ -1,18 +1,14 @@
 
 from __future__ import annotations
-
 from typing import Callable
-
 from PySide6.QtCore import QEasingCurve, QObject, QVariantAnimation
 from PySide6.QtGui import QGuiApplication
 
 _forced_off = False
 
-
 def reduce_motion(on: bool = True) -> None:
     global _forced_off
     _forced_off = bool(on)
-
 
 def enabled() -> bool:
     if _forced_off:
@@ -26,7 +22,6 @@ def enabled() -> bool:
 
 
 class Tween(QObject):
-
     def __init__(self, on_value: Callable[[float], None], duration: int, value: float = 0.0, parent: QObject | None = None,
                  on_done: Callable[[], None] | None = None):
         super().__init__(parent)

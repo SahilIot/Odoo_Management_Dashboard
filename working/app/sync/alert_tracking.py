@@ -13,7 +13,6 @@ BATCH = 1000
 RETURN_TOLERANCE = timedelta(minutes=15)   # Odoo's growth may lag the sync clock by this much before a return to the stage is assumed
 MAX_NAME = 128
 
-
 def _insert(session: Session):
     dialect = session.get_bind().dialect.name
     return postgresql.insert if dialect == "postgresql" else sqlite.insert if dialect == "sqlite" else None
@@ -35,7 +34,6 @@ def read_alert(data: object) -> tuple[int, str, dict, float] | None:
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds < 0:
         return None
     return stage[0], stage[1][:MAX_NAME], status, float(seconds)
-
 
 def observe(session: Session, observed_at: datetime, run_id: int | None = None) -> dict:
     now = _utc(observed_at)

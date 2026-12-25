@@ -1,8 +1,5 @@
-
 from __future__ import annotations
-
 from typing import Iterable, Mapping, Sequence
-
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeyEvent, QPainter
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
@@ -18,21 +15,17 @@ STATE_ICONS = {"normal": "success", "warning": "warning", "overdue": "warning", 
 BANNER_KINDS = {"error": "overdue", "partial": "warning", "stale": "warning", "info": "info", "success": "normal"}
 BANNER_NAMES = {"error": "Error", "partial": "Partial data", "stale": "Out of date", "info": "Information", "success": "Success"}
 
-
 def _px(tokens: Tokens, key: str) -> int:
     return int(tokens[key])  # type: ignore[arg-type]
 
-
 def _text(value: object) -> str:
     return EMPTY_VALUE if value is None or str(value).strip() == "" else str(value)
-
 
 def _label(text: str = "", wrap: bool = False) -> QLabel:
     lab = QLabel(text)
     lab.setTextFormat(Qt.PlainText)
     lab.setWordWrap(wrap)
     return lab
-
 
 class _IconLabel(QLabel):
     def __init__(self, name: str, role: str, size: int, tokens: Tokens):
@@ -55,7 +48,6 @@ class _IconLabel(QLabel):
     def _draw(self) -> None:
         self.setPixmap(icon_pixmap(self._name, str(self._tokens[self._role]), self._size))
 
-
 class Themed:
     tokens: Tokens
     def _init_theme(self, tokens: Tokens) -> None:
@@ -74,7 +66,6 @@ class Themed:
     def _restyle(self) -> None:  # pragma: no cover - overridden
         raise NotImplementedError
 
-
 def apply_theme_tree(root: QWidget, tokens: Tokens) -> None:
     if isinstance(root, Themed):
         root.apply_theme(tokens)
@@ -92,7 +83,6 @@ def _label_css(tokens: Tokens, color: str, size: str, weight: str = "weight_regu
 #  Card / Panel / heading 
 class Card(QFrame, Themed):
    
-
     def __init__(self, tokens: Tokens, parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -109,10 +99,7 @@ class Card(QFrame, Themed):
         self.setStyleSheet(f"QFrame#Card {{ background: {t['surface']}; border: {t['border_width']}px solid {t['border']}; "
                            f"border-radius: {t['radius_lg']}px; }}")
 
-
 class SectionHeading(QWidget, Themed):
- 
-
     def __init__(self, title: str, tokens: Tokens, subtitle: str | None = None, icon: str | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -138,19 +125,15 @@ class SectionHeading(QWidget, Themed):
         self.title_label.setStyleSheet(_label_css(t, "text", "font_subtitle", "weight_semibold"))
         self.subtitle_label.setStyleSheet(_label_css(t, "text_muted", "font_caption"))
 
-
 class Panel(Card):
-
     def __init__(self, title: str, tokens: Tokens, subtitle: str | None = None, icon: str | None = None, parent: QWidget | None = None):
         super().__init__(tokens, parent)
         self.heading = SectionHeading(title, tokens, subtitle, icon)
         self.body.addWidget(self.heading)
         self.setAccessibleName(title)
 
-
 # Status chip 
 class StatusChip(QFrame, Themed):
-
     def __init__(self, text: str, state: str, tokens: Tokens, icon: str | None = None, parent: QWidget | None = None):
         if state not in STATES:
             raise ValueError(f"unknown state {state!r}; expected one of {STATES}")
@@ -195,13 +178,9 @@ class StatusChip(QFrame, Themed):
                                       "background: transparent; border: none;")
         self._icon.set_icon(STATE_ICONS[self._state], self._state)
 
-
 #  Segmented control 
 class SegmentedControl(QFrame, Themed):
-
-
     changed = Signal(str)
-
     def __init__(self, options: Sequence[tuple[str, str]], tokens: Tokens, current: str | None = None, parent: QWidget | None = None,
                  icons: Mapping[str, str] | None = None):
         if not options or len({k for k, _ in options}) != len(options):
@@ -301,9 +280,7 @@ class SegmentedControl(QFrame, Themed):
 
 # Banner / empty / loading 
 class StateBanner(QFrame, Themed):
-
     action_clicked = Signal()
-
     def __init__(self, kind: str, text: str, tokens: Tokens, action_text: str | None = None, parent: QWidget | None = None):
         if kind not in BANNER_KINDS:
             raise ValueError(f"unknown banner kind {kind!r}; expected one of {tuple(BANNER_KINDS)}")
@@ -344,9 +321,7 @@ class StateBanner(QFrame, Themed):
             f"QPushButton:focus {{ border: {t['focus_width']}px solid {t['focus']}; }}")
         self._icon.set_icon(STATE_ICONS[BANNER_KINDS[self._kind]], BANNER_KINDS[self._kind])
 
-
 class EmptyState(QFrame, Themed):
-   
     def __init__(self, title: str, text: str, tokens: Tokens, icon: str = "info", parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -372,9 +347,7 @@ class EmptyState(QFrame, Themed):
         self.title_label.setStyleSheet(_label_css(t, "text", "font_subtitle", "weight_semibold"))
         self.text_label.setStyleSheet(_label_css(t, "text_muted", "font_body"))
 
-
 class _Bar(QWidget):
-
     def __init__(self, tokens: Tokens):
         super().__init__()
         self.tokens, self.phase = tokens, 0.0
@@ -397,7 +370,6 @@ class _Bar(QWidget):
 
 
 class LoadingState(QFrame, Themed):
-
     def __init__(self, text: str, tokens: Tokens, parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -441,9 +413,7 @@ class LoadingState(QFrame, Themed):
 
 # KPI card 
 class KpiCard(QFrame, Themed):
-
     clicked = Signal()
-
     def __init__(self, title: str, value: object, tokens: Tokens, supporting: str | None = None, icon: str | None = None,
                  state: str | None = None, visual: QWidget | None = None, interactive: bool = False, parent: QWidget | None = None):
         if state is not None and state not in STATES:
@@ -574,10 +544,8 @@ class KpiCard(QFrame, Themed):
             self.state_label.setStyleSheet(f"color: {fg}; font-size: {t['font_caption']}pt; font-weight: {t['weight_semibold']}; "
                                            "background: transparent; border: none;")
 
-
 # Fact grid and inspector 
 class FactGrid(QWidget, Themed):
-
     def __init__(self, tokens: Tokens, facts: Iterable[tuple[str, object]] = (), parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -613,9 +581,7 @@ class FactGrid(QWidget, Themed):
             k.setStyleSheet(_label_css(self.tokens, "text_muted", "font_caption"))
             v.setStyleSheet(_label_css(self.tokens, "text", "font_body", "weight_medium"))
 
-
 class InspectorSection(QWidget, Themed):
-  
     def __init__(self, title: str, tokens: Tokens, facts: Iterable[tuple[str, object]] = (), parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -631,7 +597,6 @@ class InspectorSection(QWidget, Themed):
 
     def _restyle(self) -> None:
         self.title_label.setStyleSheet(_label_css(self.tokens, "text_muted", "font_caption", "weight_semibold"))
-
 
 class InspectorHeader(QWidget, Themed):
     def __init__(self, title: str, tokens: Tokens, subtitle: str | None = None, chip_text: str | None = None,
@@ -656,9 +621,7 @@ class InspectorHeader(QWidget, Themed):
         self.title_label.setStyleSheet(_label_css(self.tokens, "text", "font_subtitle", "weight_semibold"))
         self.subtitle_label.setStyleSheet(_label_css(self.tokens, "text_muted", "font_caption"))
 
-
 class Inspector(Card):
-
     def __init__(self, tokens: Tokens, empty_title: str = "Nothing selected", empty_text: str = "Select a row to see its details.",
                  parent: QWidget | None = None):
         super().__init__(tokens, parent)

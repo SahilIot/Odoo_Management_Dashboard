@@ -1,6 +1,5 @@
 
 from __future__ import annotations
-
 import os
 import re
 import stat
@@ -22,10 +21,8 @@ ALLOWED_URL_OPTIONS = ("sslmode", "connect_timeout", "application_name")
 _OPTION_VALUE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 USAGE = "usage: run_dev_server.py [--check-config]"
 
-
 class _Refused(Exception):
     pass
-
 
 def _check_database_url(url: str) -> str:
    
@@ -51,11 +48,8 @@ def _check_database_url(url: str) -> str:
     _check_with_engine_parser(url)
     return "local"
 
-
 def _check_with_engine_parser(url: str) -> None:
-   
     from sqlalchemy.engine import make_url
-
     try:
         parsed = make_url(url)
     except Exception:
@@ -73,7 +67,6 @@ def _check_with_engine_parser(url: str) -> None:
 
 
 def _pgpass_warning(home: str | None, stat_fn: Callable[..., os.stat_result]) -> str | None:
-   
     if os.name != "posix":
         return None
     path = os.path.join(home if home is not None else os.path.expanduser("~"), ".pgpass")
@@ -89,12 +82,10 @@ def _pgpass_warning(home: str | None, stat_fn: Callable[..., os.stat_result]) ->
         return "WARNING: ~/.pgpass is accessible to other users; PostgreSQL ignores it until you run: chmod 600 ~/.pgpass"
     return None
 
-
 def _start(settings) -> None:  # pragma: no cover - thin wrapper, replaced by a stub in tests
     from app.server import serve
 
     serve(settings)
-
 
 def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None,
          runner: Callable[[object], None] | None = None, out: TextIO | None = None, err: TextIO | None = None,

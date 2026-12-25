@@ -20,10 +20,8 @@ APPROVED = tuple(APPROVED_FIELDS[MODEL])
 MAX_LIMIT = 501                      # provider page size (at most 500) plus the one look-ahead row
 MAX_ID = 2147483647
 
-
 def _is_id(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MAX_ID
-
 
 def check_search_read(args: Any, kwargs: Any) -> tuple[list, dict]:
     bad = ProviderError("bad_request", "The search_read request is not on the approved shape.")
