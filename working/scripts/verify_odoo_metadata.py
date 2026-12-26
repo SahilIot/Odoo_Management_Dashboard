@@ -62,7 +62,7 @@ _REPORT_APPEARED = "A file with that name appeared while the checks were running
 
 
 class ReportError(Exception):
-   pass
+    """The report file could not be prepared or saved. Messages are fixed text (no secret, no server text)."""
 
 
 def check_report_destination(path_text: str) -> str | None:

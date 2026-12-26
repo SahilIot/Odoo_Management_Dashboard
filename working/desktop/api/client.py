@@ -47,7 +47,7 @@ class ApiClient:
             return self._token
 
     def forget_token(self) -> None:
-       pass
+        self._set_token(None)
 
     def close(self) -> None:
         self._set_token(None)
