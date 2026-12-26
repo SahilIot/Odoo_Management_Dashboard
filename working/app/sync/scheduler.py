@@ -1,0 +1,232 @@
+# The one automatic Odoo sync of the whole installation. It works only while somebody has the dashboard open.
+from __future__ import annotations
+import threading
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+from app.core import log as safe_log
+from app.models.sync import SOURCE_TEST, STATUS_SUCCESS, OdooRecord, SyncState
+from app.sync import activity, lease, status
+from app.sync.approved_fields import OPEN_RECEIPT_TYPES, RECONCILE_MODELS, SYNC_APPROVED_FIELDS
+from app.sync.autosync_settings import AutoSyncSettings
+from app.sync.lease import LeaseLost
+from app.sync.odoo_https import OdooHttpsHistoryReader, OdooHttpsReader, tls_context
+from app.sync.odoo_provider import OdooReadOnlyProvider
+from app.sync.provider import ProviderError
+from app.sync.service import AUTOMATIC, SyncRefused, SyncResult, SyncService, scope_of
+
+LEADER = "auto-sync"                       # the row in sync_leases that says which worker runs the automatic sync
+LEADER_TTL = timedelta(minutes=3)          # longer than one request may take; another worker takes over after this
+TICK_SECONDS = 5.0
+STOP_WAIT_SECONDS = 10.0
+ERROR_PAUSE_SECONDS = 60.0
+FULL_AFTER_ARRIVAL = timedelta(minutes=10) # users get fresh data first, then the long full reconciliation starts
+MAX_PAGES, MAX_RECORDS = 6000, 300_000
+PICKING = "stock.picking"
+CLOSED_STATES = ("done", "cancel")
+QUICK, RECHECK, FULL = "changes", "open_receipts", "full"
+
+@dataclass(frozen=True)
+class Job:
+    kind: str
+    model: str
+
+class _Watched:
+    source_environment = "TEST"
+    def __init__(self, inner: Any, before: Callable[[], None]):
+        self._inner, self._before = inner, before
+    def __getattr__(self, name: str) -> Any:
+        method = getattr(self._inner, name)
+
+        def call(*args, **kwargs):
+            self._before()
+            return method(*args, **kwargs)
+        return call
+
+def make_readers(settings: AutoSyncSettings) -> tuple[OdooHttpsReader, OdooHttpsHistoryReader]:
+    context = None if settings.plain_http else tls_context(settings.ca_file)
+    args = (settings.url, settings.database, settings.user_id, settings.api_key)
+    options = {"context": context, "allow_http_test": settings.plain_http}
+    return OdooHttpsReader(*args, **options), OdooHttpsHistoryReader(*args, **options)
+
+def open_receipt_ids(session: Session) -> list[int]:
+    stmt = select(OdooRecord.odoo_id, OdooRecord.data["picking_type_id"]).where(
+        OdooRecord.source_environment == SOURCE_TEST, OdooRecord.model == PICKING, OdooRecord.removed_at.is_(None),
+        OdooRecord.data["state"].as_string().not_in(CLOSED_STATES)).order_by(OdooRecord.odoo_id)
+    return [i for i, t in session.execute(stmt)
+            if isinstance(t, list) and len(t) == 2 and isinstance(t[1], str) and t[1].rsplit(": ", 1)[-1].strip() in OPEN_RECEIPT_TYPES]
+
+def next_job(session: Session, settings: AutoSyncSettings, now: datetime, active: activity.Activity) -> Job | None:
+    def waiting(model: str) -> bool:
+        wait = status.retry_at(session, model)
+        return wait is not None and now < wait
+
+    def waiting_long(model: str, full: bool) -> bool:
+        wait = status.retry_long_job_at(session, model, full=full)
+        return waiting(model) or (wait is not None and now < wait)
+
+    asked = active.refresh_requested_at
+    for model in status.MODELS:
+        state = session.get(SyncState, (SOURCE_TEST, model), populate_existing=True)
+        covered = status.last_covered(session, model)
+        newest = status.newest(session, model)
+        wanted = asked is not None and (newest is None or newest.started_at < asked) and (covered is None or covered < asked)
+        if state is None or state.watermark_write_date is None or covered is None:
+            if wanted or not waiting(model):
+                return Job(FULL, model)                                     # never read completely: changes alone are not enough
+            continue
+        interrupted = newest is not None and newest.error_code == status.STOPPED
+        due = now - covered >= settings.interval or interrupted or (newest is not None and newest.status != STATUS_SUCCESS)
+        if wanted or (due and not waiting(model)):
+            return Job(QUICK, model)
+    checked = max(filter(None, (status.last_recheck(session, PICKING), status.last_full(session, PICKING)[0])), default=None)
+    if (checked is None or now - checked >= settings.open_receipts_interval) and not waiting_long(PICKING, False):
+        return Job(RECHECK, PICKING)
+    if active.oldest_started_at is None or now - active.oldest_started_at < FULL_AFTER_ARRIVAL:
+        return None
+    for model in status.MODELS:
+        at, scope = status.last_full(session, model)
+        outdated = model in RECONCILE_MODELS and scope != scope_of(model, tuple(SYNC_APPROVED_FIELDS[model]))
+        if (at is None or outdated or now - at >= settings.full_interval) and not waiting_long(model, True):
+            return Job(FULL, model)
+    return None
+
+class AutoSync:
+    def __init__(self, settings: AutoSyncSettings, session_factory: Callable[[], sessionmaker[Session] | None], *,
+                 readers: Callable[[AutoSyncSettings], tuple[Any, Any]] = make_readers,
+                 clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), tick_seconds: float = TICK_SECONDS):
+        self.settings = settings
+        self._factory, self._readers, self._clock, self._tick_seconds = session_factory, readers, clock, tick_seconds
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._token: int | None = None                                     # set while this worker is the leader
+        self._connection: tuple[Any, Any] | None = None
+        self._refusal: str | None = None                                   # a local problem (such as an unreadable CA file)
+        self._first_tick: datetime | None = None
+        self.started_at = clock()
+
+    # life cycle
+    def start(self) -> bool:
+        if not self.settings.ready or (self._thread is not None and self._thread.is_alive()):
+            return False
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="auto-sync", daemon=True)
+        self._thread.start()
+        safe_log.log_event("sync", 20, "auto_sync_started")
+        return True
+
+    @property
+    def problem(self) -> str | None:
+        return None if self._refusal is None else status.MESSAGES.get(self._refusal, "The Odoo connection settings are not valid.")
+
+    @property
+    def alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def stop(self, timeout: float = STOP_WAIT_SECONDS) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+            safe_log.log_event("sync", 20, "auto_sync_stopped")
+        self._give_up_lead()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self._tick_seconds):
+            try:
+                self.tick()
+            except Exception as exc:                                       # the text could hold data: only the type is kept
+                safe_log.log_event("sync", 40, "auto_sync_error", error_type=safe_log.exception_type(exc))
+                self._stop.wait(ERROR_PAUSE_SECONDS)                       # such as a database that is down, or migration 0008 missing
+
+    # one round
+    def tick(self) -> SyncResult | None:
+        sessions = self._factory()
+        if sessions is None or not self.settings.ready or self._refusal is not None:
+            return None
+        with sessions() as s:
+            active = activity.current(s, self.settings.idle_timeout)
+            s.rollback()
+        if active.count == 0:
+            self._first_tick = None
+            self._give_up_lead()
+            return None
+        now = self._clock()
+        if self._first_tick is None:
+            self._first_tick = now
+        if now - self._first_tick < timedelta(seconds=self.settings.initial_delay_seconds) or not self._lead(sessions):
+            return None
+        with sessions() as s:
+            if status.blocked_by(s, self.started_at) is not None:
+                return None
+            job = next_job(s, self.settings, now, active)
+            ids = open_receipt_ids(s) if job is not None and job.kind == RECHECK else []
+            s.rollback()
+        return self._run(sessions, job, ids) if job is not None else None
+
+    def _run(self, sessions: sessionmaker[Session], job: Job, ids: list[int]) -> SyncResult | None:
+        try:
+            if self._connection is None:
+                self._connection = self._readers(self.settings)
+        except ProviderError as exc:
+            code = self._refusal = exc.code
+            safe_log.log_event("sync", 40, "auto_sync_error", error_code=code)
+            return None
+        reader, history = self._connection
+        check = lambda: self._still_wanted(sessions, job)
+        service = SyncService(sessions, _Watched(OdooReadOnlyProvider(reader), check), clock=self._clock, page_size=self.settings.batch_size,
+                              max_pages=MAX_PAGES, max_records=MAX_RECORDS, history_provider=_Watched(history, check), origin=AUTOMATIC)
+
+        def due(s: Session) -> bool:                                       # asked again while the lease row is locked
+            again = next_job(s, self.settings, self._clock(), activity.current(s, self.settings.idle_timeout))
+            return again == job
+
+        try:
+            if job.kind == RECHECK:
+                return service.recheck(job.model, ids, due=due)
+            return service.sync_model(job.model, force_full=job.kind == FULL, reconcile=job.kind == FULL, due=due)
+        except SyncRefused:                                                # a manual sync is running, or it has just done this job
+            return None
+
+    def _still_wanted(self, sessions: sessionmaker[Session], job: Job) -> None:
+        wanted = not self._stop.is_set() and self._lead(sessions)
+        if wanted and job.kind == FULL:
+            with sessions() as s:
+                wanted = activity.current(s, self.settings.idle_timeout).count > 0
+                s.rollback()
+        if not wanted:
+            raise ProviderError(status.STOPPED, "The sync was stopped because it was no longer needed.")
+
+    # leadership
+    def _lead(self, sessions: sessionmaker[Session]) -> bool:
+        with sessions() as s:
+            try:
+                if self._token is not None:
+                    lease.hold(s, LEADER, self._token, LEADER_TTL)
+                else:
+                    row = lease.locked_lease(s, LEADER)
+                    if not lease.is_free(s, row):
+                        s.rollback()
+                        return False
+                    self._token = lease.take(s, row, 0, LEADER_TTL)
+                s.commit()
+                return True
+            except LeaseLost:
+                s.rollback()
+                self._token = None
+                return False
+
+    def _give_up_lead(self) -> None:
+        sessions = self._factory() if self._token is not None else None
+        if sessions is None:
+            return
+        try:
+            with sessions() as s:
+                lease.release(lease.hold(s, LEADER, self._token, LEADER_TTL))
+                s.commit()
+        except LeaseLost:
+            pass
+        except Exception as exc:
+            safe_log.log_event("sync", 30, "auto_sync_error", error_type=safe_log.exception_type(exc))
+        self._token = None

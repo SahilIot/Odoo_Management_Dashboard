@@ -61,7 +61,8 @@ class _Target:
 
 def _targets(session: Session, run_id: int | None) -> list[_Target]:
     stmt = (select(OdooRecord.odoo_id, OdooRecord.data).where(OdooRecord.source_environment == SOURCE_TEST,
-            OdooRecord.model == ready_tracking.PICKING, OdooRecord.removed_at.is_(None)).order_by(OdooRecord.odoo_id))
+            OdooRecord.model == ready_tracking.PICKING, OdooRecord.removed_at.is_(None),
+            OdooRecord.data["state"].as_string() == READY_STATE).order_by(OdooRecord.odoo_id))
     if run_id is not None:
         stmt = stmt.where(OdooRecord.last_run_id == run_id)
     ready = [pid for pid, data in session.execute(stmt)

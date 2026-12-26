@@ -178,6 +178,10 @@ class TableSection(QWidget, Themed):
         self._complete = True
         self._data: Any = None
         self._generation = 0
+        self._quiet = False                              # a background refresh is under way; the reader never waits for it
+        self._keep_place = False
+        self._again = False                              # newer data arrived while a request was running
+        self.outdated = False
         self._build(tokens)
         self._restyle()
         if api is None or runner is None:
@@ -284,9 +288,12 @@ class TableSection(QWidget, Themed):
     def ensure_loaded(self) -> None:
         if self.connected and not self.loaded and not self.loading and self.requests_started == 0:
             self.reload()
+        elif self.outdated:
+            self.refresh_quietly()
 
     def invalidate(self) -> None:
         self._generation += 1
+        self._again = self.outdated = False
         self.loading = False
         self.skeleton.stop()
         self.refresh_button.finish(ok=False)
@@ -298,6 +305,44 @@ class TableSection(QWidget, Themed):
             self.page = 1
             self._everything = None
             self._request()
+
+    # background refresh
+    def mark_outdated(self) -> None:                     # not on screen: it is read again when it is opened
+        self.outdated = self.requests_started > 0
+
+    def refresh_quietly(self) -> None:
+        if not self.connected or self.requests_started == 0:
+            return
+        if self.loading or self._quiet:
+            self._again = True
+            return
+        self._quiet, self._again, self.outdated = True, False, False
+        self._submit(self._quiet_ok, self._quiet_failed)
+
+    def _quiet_ok(self, asked: tuple, data: Any, everything: tuple | None, complete: bool) -> None:
+        self._quiet = False
+        if asked[0] == self._generation:
+            if asked[1:] != (self.view, self.page):      # the reader searched or turned the page meanwhile
+                self._again = True
+            elif not data.items and data.total and self.page > data.pages:      # the page in view no longer exists
+                self.page, self._again = max(1, data.pages), True
+            else:
+                self.loaded = True
+                self._accept(data, everything, complete, keep_place=True)
+        self._repeat()
+
+    def _quiet_failed(self, asked: tuple, exc: BaseException) -> None:
+        self._quiet = False
+        if asked[0] == self._generation:
+            if isinstance(exc, SessionExpired):
+                self.session_expired.emit()
+                return
+            self.outdated = True                         # the rows stay on screen and are read again at the next occasion
+        self._repeat()
+
+    def _repeat(self) -> None:
+        if self._again and not self.loading:
+            self.refresh_quietly()
 
     def apply_view(self, view: View) -> None:
         if view == self.view or not self.connected:
@@ -315,9 +360,8 @@ class TableSection(QWidget, Themed):
     # requests 
     def _request(self) -> None:
         self._generation += 1
-        generation, page, size, everything = self._generation, self.page, self.page_size(), self.view.active
-        company = None if self.view.company == ANY else self.view.company
         self.loading = True
+        self.outdated = self._again = False
         self.requests_started += 1
         self.refresh_button.setEnabled(False)
         self.refresh_button.begin()
@@ -325,8 +369,14 @@ class TableSection(QWidget, Themed):
             self.notice.clear()
             self.table.hide()
             self.skeleton.start()
+        self._submit(self._ok, self._failed)
+
+    def _submit(self, done: Callable, failed: Callable) -> None:
+        page, size, everything = self.page, self.page_size(), self.view.active
+        company = None if self.view.company == ANY else self.view.company
+        asked = (self._generation, self.view, self.page)
         self._runner.submit((lambda: self._fetch_everything(company)) if everything else lambda: (self.fetch(page, size, company), None, True),
-                            lambda result: self._ok(generation, *result), lambda exc: self._failed(generation, exc))
+                            lambda result: done(asked, *result), lambda exc: failed(asked, exc))
 
     def _fetch_everything(self, company: str | None) -> tuple[Any, tuple, bool]:
       
@@ -347,10 +397,15 @@ class TableSection(QWidget, Themed):
         self.refresh_button.finish(ok)
         self.skeleton.stop()
 
-    def _ok(self, generation: int, data: Any, everything: tuple | None, complete: bool) -> None:
-        if generation != self._generation:
+    def _ok(self, asked: tuple, data: Any, everything: tuple | None, complete: bool) -> None:
+        if asked[0] != self._generation:
             return
         self._finish(True)
+        self._accept(data, everything, complete)
+        self._repeat()
+
+    def _accept(self, data: Any, everything: tuple | None, complete: bool, keep_place: bool = False) -> None:
+        self._keep_place = keep_place
         self._data, self.total, self.link_base, self._complete = data, data.total, data.link.base, complete
         if everything is None and data.pages <= 1:
             everything = data.items                      # one page is the whole list, so a search needs no further request
@@ -363,8 +418,8 @@ class TableSection(QWidget, Themed):
         self.shown_total = data.total
         self._show(data.items)
 
-    def _failed(self, generation: int, exc: BaseException) -> None:
-        if generation != self._generation:
+    def _failed(self, asked: tuple, exc: BaseException) -> None:
+        if asked[0] != self._generation:
             return
         self._finish(False)
         if isinstance(exc, SessionExpired):
@@ -378,6 +433,7 @@ class TableSection(QWidget, Themed):
         self.notice.show_message("error", "Error: " + (exc.message if isinstance(exc, ApiError) else "Something went wrong.") + " Use Refresh to try again.")
         self.paging.hide()
         self.updated.emit()
+        self._repeat()
 
     # showing records 
     def _date_matches(self, iso: str | None, now: datetime) -> bool:
@@ -417,9 +473,15 @@ class TableSection(QWidget, Themed):
 
     def _show(self, records: Sequence[Any]) -> None:
         data = self._data
+        keep, self._keep_place = self._keep_place, False
+        before, place = self.rows, self.table.place() if keep else None
         self.rows = tuple(records)
-        self.table.set_rows([[*self.cells(o), self._link_cell(o)] for o in self.rows])
+        self.table.set_rows([[*self.cells(o), self._link_cell(o)] for o in self.rows], to_top=not keep)
         self.table.setVisible(bool(self.rows))
+        if place is not None:                            # the same records stay selected and at the top, wherever they are listed now
+            where = {o.id: i for i, o in enumerate(self.rows)}
+            chosen, first = (where.get(before[i].id, -1) if 0 <= i < len(before) else -1 for i in place[:2])
+            self.table.restore_place(chosen, first if first >= 0 else min(place[1], len(self.rows) - 1), place[2])
         self.footer.show()
         prefix = f"Showing {self.shown_total:,} of {self.total:,}  ·  " if self.view.narrows else ""
         if self.view.company != ANY:

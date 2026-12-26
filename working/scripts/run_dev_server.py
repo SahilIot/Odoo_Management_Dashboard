@@ -19,7 +19,7 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 FORBIDDEN_PG_VARIABLES = ("PGPASSWORD", "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGPASSFILE")
 ALLOWED_URL_OPTIONS = ("sslmode", "connect_timeout", "application_name")
 _OPTION_VALUE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
-USAGE = "usage: run_dev_server.py [--check-config]"
+USAGE = "usage: run_dev_server.py [--check-config | --check-odoo]"
 
 class _Refused(Exception):
     pass
@@ -82,10 +82,45 @@ def _pgpass_warning(home: str | None, stat_fn: Callable[..., os.stat_result]) ->
         return "WARNING: ~/.pgpass is accessible to other users; PostgreSQL ignores it until you run: chmod 600 ~/.pgpass"
     return None
 
-def _start(settings) -> None:  # pragma: no cover - thin wrapper, replaced by a stub in tests
+def _start(settings, auto_sync=None) -> None:  # pragma: no cover - thin wrapper, replaced by a stub in tests
     from app.server import serve
 
-    serve(settings)
+    serve(settings, auto_sync)
+
+
+def _auto_sync(env: Mapping[str, str], out: TextIO, test_backend: bool):
+    from app.sync.autosync_settings import VAR_API_KEY, load
+
+    settings = load(env, test_backend=test_backend)
+    os.environ.pop(VAR_API_KEY, None)              # from here on only the settings object holds the key
+    if settings.ready and settings.plain_http:
+        print("Automatic Odoo sync: on (plain HTTP, TEST server only). WARNING: the API key and the data travel UNENCRYPTED. "
+              "It runs only while somebody has the dashboard open.", file=out)
+    elif settings.ready:
+        print("Automatic Odoo sync: on (HTTPS). It runs only while somebody has the dashboard open.", file=out)
+    elif settings.enabled:
+        print(f"Automatic Odoo sync: OFF. {settings.problem}", file=out)
+    else:
+        print("Automatic Odoo sync: off (ODOO_AUTO_SYNC_ENABLED is not true).", file=out)
+    return settings
+
+
+def _check_odoo(auto_sync, out: TextIO, err: TextIO, readers=None) -> int:
+    if not auto_sync.ready:
+        return EXIT_CONFIG
+    from app.sync.provider import ProviderError
+    from app.sync.scheduler import make_readers
+    from app.sync.status import MESSAGES
+
+    name = "HTTP" if auto_sync.plain_http else "HTTPS"
+    try:
+        (readers or make_readers)(auto_sync)[0].check_server()
+    except ProviderError as exc:
+        print(f"Odoo {name} check FAILED ({exc.code}). {MESSAGES.get(exc.code, 'The connection could not be made.')} The API key was not sent.", file=err)
+        return EXIT_CONFIG
+    print(f"Odoo {name} check passed: the server answered" + (". This connection is NOT encrypted." if auto_sync.plain_http else " and its certificate is valid.")
+          + " The API key was not sent.", file=out)
+    return EXIT_OK
 
 def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None,
          runner: Callable[[object], None] | None = None, out: TextIO | None = None, err: TextIO | None = None,
@@ -93,7 +128,7 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
     out = out if out is not None else sys.stdout
     err = err if err is not None else sys.stderr
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv not in ([], ["--check-config"]):
+    if argv not in ([], ["--check-config"], ["--check-odoo"]):
         print(USAGE, file=err)  # arguments are never echoed
         return EXIT_CONFIG
     check_only = bool(argv)
@@ -130,17 +165,22 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         print(f"Unexpected error ({type(exc).__name__}); details withheld.", file=err)
         return EXIT_CONFIG
 
+    test_backend = settings.environment == ENV_DEVELOPMENT
     warning = _pgpass_warning(home, stat_fn)
     if warning:
         print(warning, file=err)
     summary = (f"Dashboard (development) on http://{settings.bind_host}:{settings.port} - "
                f"database: configured (local, no password in the address, not contacted)")
-    if check_only:
+    if check_only and argv != ["--check-odoo"]:
         print("Configuration OK. " + summary, file=out)
+        _auto_sync(env, out, test_backend)
         return EXIT_OK
+    if check_only:
+        return _check_odoo(_auto_sync(env, out, test_backend), out, err)
     print(summary, file=out)
+    auto_sync = _auto_sync(env, out, test_backend)
     try:
-        (runner or _start)(settings)
+        runner(settings) if runner is not None else _start(settings, auto_sync)
     except Exception as exc:
         print(f"The server stopped with an error ({type(exc).__name__}); details withheld.", file=err)
         return EXIT_CONFIG

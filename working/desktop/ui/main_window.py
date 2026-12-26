@@ -11,6 +11,7 @@ from desktop.ui.pages import DashboardPage
 from desktop.ui.responsive import (WINDOW_DEFAULT_HEIGHT, WINDOW_DEFAULT_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH,
                                    rail_for_window_width)
 from desktop.ui.shell import HeaderBar, NavPanel, Sidebar
+from desktop.ui.sync_status import SyncIndicator, SyncMonitor
 from desktop.ui.theme_manager import ThemeManager
 from desktop.ui.widgets import apply_theme_tree
 from desktop.workers import TaskRunner
@@ -37,6 +38,7 @@ class MainWindow(QMainWindow):
                                 self.theme.name)
         self.identity = self.header.identity
         self.logout_button = self.header.logout_button
+        self._add_sync(tokens)
 
         self.sections = navigation.sections_for(user)
         self.operations = navigation.operations_for(user)
@@ -73,7 +75,7 @@ class MainWindow(QMainWindow):
         # reading order for the keyboard: theme selector, Log out, navigation, then the page
         nav = [n for n in (self.sidebar, self.operations_nav, self.nav_panel.collapse_button) if n is not None]
         buttons = [self.header.theme_selector._buttons[k] for k in self.header.theme_selector.keys]
-        chain = [*buttons, self.logout_button, *nav]
+        chain = [*([self.sync_indicator] if self.sync_indicator is not None else []), *buttons, self.logout_button, *nav]
         for a, b in zip(chain, chain[1:]):
             QWidget.setTabOrder(a, b)
 
@@ -88,6 +90,34 @@ class MainWindow(QMainWindow):
         self.theme.theme_changed.connect(self._on_theme_changed)
         self._update_rail()
         self.sidebar.setCurrentRow(0)
+        if self.sync_monitor is not None:
+            self.sync_monitor.start()
+
+    # the shared Odoo sync: only for users who see its data
+    def _add_sync(self, tokens) -> None:
+        self.sync_indicator = self.sync_monitor = None
+        if not navigation.sees_cards(self.user):
+            return
+        self.sync_indicator = SyncIndicator(tokens)
+        self.header.layout().insertWidget(self.header.layout().indexOf(self.header.theme_selector), self.sync_indicator, 0)
+        self.sync_monitor = SyncMonitor(self._api, self._runner, self)
+        self.sync_monitor.changed.connect(self._on_sync_status)
+        self.sync_monitor.areas_changed.connect(self._on_areas_changed)
+        self.sync_monitor.session_expired.connect(self.session_expired.emit)
+        self.logout_button.clicked.connect(self.sync_monitor.stop)          # no heartbeat may cross the log-out
+
+    def _on_sync_status(self, status: object, answer: str) -> None:
+        self.sync_indicator.show_status(status, answer)
+        if status is not None:
+            for page in self._card_pages():
+                page.catch_up()
+
+    def _on_areas_changed(self, areas: object) -> None:
+        for page in self._card_pages():
+            page.refresh_areas(areas)
+
+    def _card_pages(self) -> list[CardsDashboardPage]:
+        return [page for page in self.pages if isinstance(page, CardsDashboardPage)]
 
     # sizing 
     @staticmethod
@@ -138,6 +168,7 @@ class MainWindow(QMainWindow):
             page.view_changed.connect(self._on_view_changed)
             page.count_changed.connect(self._on_count_changed)
             page.session_expired.connect(self.session_expired.emit)
+            page.sync_requested.connect(self.sync_monitor.request)
             return page
         page = DashboardPage(self.user)
         self._pad(page)
@@ -191,6 +222,8 @@ class MainWindow(QMainWindow):
         return [s.title for s in self.sections]
 
     def invalidate_pages(self) -> None:
+        if self.sync_monitor is not None:
+            self.sync_monitor.stop()
         for page in self.pages:
             if hasattr(page, "invalidate"):
                 page.invalidate()

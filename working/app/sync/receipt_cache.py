@@ -6,7 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.auth.roles import Department
 from app.auth.scope import DepartmentScope, scoped_receipt_records
-from app.models.sync import OdooRecord
+from app.models.sync import SOURCE_TEST, OdooRecord, SyncState
 
 PICKING, MOVE = "stock.picking", "stock.move"
 MAX_PICKINGS = 100_000
@@ -28,6 +28,9 @@ def stream_rows(session: Session, scope: DepartmentScope, model: str, limit: int
 def receipt_as_of(session: Session, scope: DepartmentScope) -> datetime | None:
     if not scope.allows(Department.PURCHASE):
         return None
+    state = session.get(SyncState, (SOURCE_TEST, PICKING), populate_existing=True)
+    if state is not None and state.last_success_at is not None:           # a poll without changes still confirms the data
+        return state.last_success_at
     stmt = scoped_receipt_records(scope).where(OdooRecord.model == PICKING).with_only_columns(func.max(OdooRecord.last_synced_at))
     return session.execute(stmt).scalar()
 
@@ -41,4 +44,5 @@ def receipt_fingerprint(session: Session, scope: DepartmentScope) -> tuple | Non
             func.max(OdooRecord.odoo_write_date), func.max(OdooRecord.last_run_id))
         count, id_sum, synced, written, run = session.execute(stmt).one()
         out.append((int(count or 0), int(id_sum or 0), None if synced is None else str(synced), written, run))
+    out.append(str(receipt_as_of(session, scope)))
     return tuple(out)

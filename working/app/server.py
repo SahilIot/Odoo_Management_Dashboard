@@ -11,16 +11,20 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import sessionmaker
 from app.config import assert_loopback
 from app.api import admin as admin_routes
 from app.api import auth as auth_routes
 from app.api import purchases as purchase_routes
+from app.api import sync as sync_routes
 from app.auth import passwords
 from app.auth.tokens import DEFAULT_TTL_SECONDS
 from app.core import log as safe_log
 from app.core.http_guard import BodyLimitMiddleware, HostAllowListMiddleware, SecurityHeadersMiddleware
-from app.core.settings import DashboardSettings
+from app.core.settings import ENV_DEVELOPMENT, DashboardSettings
 from app.db.session import make_engine
+from app.sync.autosync_settings import AutoSyncSettings, refused_outside_test
+from app.sync.scheduler import AutoSync
 
 EngineFactory = Callable[[str], Engine]
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -58,7 +62,7 @@ def _safe_error(error: dict) -> dict:
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
-_QUIET_ROUTES = frozenset({"/health", "/health/ready"})
+_QUIET_ROUTES = frozenset({"/health", "/health/ready", "/sync/heartbeat"})
 _GENERIC_500 = b'{"detail":"Internal server error"}'
 
 class RequestLogMiddleware:
@@ -105,8 +109,17 @@ class RequestLogMiddleware:
                            status=status, duration_ms=safe_log.elapsed_ms(start))
 
 def create_app(settings: DashboardSettings, *, engine_factory: EngineFactory = make_engine,
-               clock: Callable[[], datetime] = _utcnow, token_ttl_seconds: int = DEFAULT_TTL_SECONDS) -> FastAPI:
+               clock: Callable[[], datetime] = _utcnow, token_ttl_seconds: int = DEFAULT_TTL_SECONDS,
+               auto_sync: AutoSyncSettings | None = None) -> FastAPI:
     holder = _EngineHolder(settings, engine_factory)
+
+    def sessions() -> sessionmaker | None:
+        engine = holder.get()
+        return sessionmaker(engine, expire_on_commit=False) if engine is not None else None
+    auto_sync = auto_sync or AutoSyncSettings()
+    if auto_sync.enabled and settings.environment != ENV_DEVELOPMENT:
+        auto_sync = refused_outside_test()        # whoever starts the application: production never syncs by itself, over HTTP or HTTPS
+    scheduler = AutoSync(auto_sync, sessions, clock=clock)
 
     safe_log.configure_logs(settings.log_level, settings.log_file)
 
@@ -115,9 +128,11 @@ def create_app(settings: DashboardSettings, *, engine_factory: EngineFactory = m
         safe_log.protect_uvicorn_loggers()        # uvicorn has finished its own setup by now
         safe_log.log_event("app", 20, "app_started", environment=settings.environment,
                            docs=settings.docs_enabled, db_configured=settings.database_url is not None)
+        scheduler.start()                         # does nothing unless automatic sync is switched on and fully configured
         try:
             yield
         finally:
+            scheduler.stop()
             holder.dispose()
             safe_log.log_event("app", 20, "app_stopped")
 
@@ -133,6 +148,7 @@ def create_app(settings: DashboardSettings, *, engine_factory: EngineFactory = m
     app.state.settings = settings
     app.state.engine_holder = holder
     app.state.clock = clock
+    app.state.auto_sync = scheduler
     app.state.token_ttl_seconds = token_ttl_seconds
 
     @app.exception_handler(RequestValidationError)
@@ -160,6 +176,7 @@ def create_app(settings: DashboardSettings, *, engine_factory: EngineFactory = m
     app.include_router(auth_routes.router)
     app.include_router(admin_routes.router)
     app.include_router(purchase_routes.router)
+    app.include_router(sync_routes.router)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -180,9 +197,9 @@ def create_app(settings: DashboardSettings, *, engine_factory: EngineFactory = m
 
     return app
 
-def serve(settings: DashboardSettings) -> None:  # pragma: no cover - thin wrapper, tested with a stub
+def serve(settings: DashboardSettings, auto_sync: AutoSyncSettings | None = None) -> None:  # pragma: no cover - thin wrapper, tested with a stub
     import uvicorn
 
     host = assert_loopback(settings.bind_host)
-    uvicorn.run(create_app(settings), host=host, port=settings.port, access_log=False, server_header=False,
+    uvicorn.run(create_app(settings, auto_sync=auto_sync), host=host, port=settings.port, access_log=False, server_header=False,
                 log_config=safe_log.uvicorn_log_config())

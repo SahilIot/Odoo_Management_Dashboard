@@ -11,7 +11,7 @@ RECEIPT_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {
     "stock.picking": ("id", "name", "state", "delayed_count", "scheduled_date", "date_done", "create_date", "origin",
                       "picking_type_id", "picking_type_code", "partner_id", "location_id", "location_dest_id", "user_id",
                       "purchase_id", "sale_id", "backorder_id", "write_date"),
-    "stock.move": ("id", "picking_id", "product_id", "product_uom", "product_uom_qty", "quantity", "purchase_line_id"),
+    "stock.move": ("id", "picking_id", "product_id", "product_uom", "product_uom_qty", "quantity", "purchase_line_id", "write_date"),
 }
 # Relational receipt fields: id and display name only (the relation each one must point at is checked against the live fields).
 RECEIPT_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {
@@ -29,6 +29,8 @@ GR_OPERATION_TYPE = "PO RETURNS (GR) NEM"
 NEI_GR_OPERATION_TYPE = "PO RETURNS (GR) NEI"
 NEI_DROPSHIP_TYPE = "Dropship NEI"          # supplier to customer; its type code is "dropship", so the incoming filter does not include it
 GR_OPERATION_COMPANIES = {GR_OPERATION_TYPE: "NEM", NEI_GR_OPERATION_TYPE: "NEI"}
+# Open receipts of exactly these types are shown on the dashboard, so exactly these are re-read by the hourly recheck.
+OPEN_RECEIPT_TYPES: tuple[str, ...] = ("PO Receipts NEM", "PO Receipts NEI", *TRACKED_OPERATION_COMPANIES, *GR_OPERATION_COMPANIES, NEI_DROPSHIP_TYPE)
 RECEIPT_DOMAIN_FILTERS: dict[str, list] = {
     "stock.picking": ["|", "|", "|", "|", "|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
                       ["picking_type_id.name", "=", NEI_OPERATION_TYPE],

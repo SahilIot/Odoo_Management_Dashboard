@@ -1,0 +1,174 @@
+# What the stored sync runs say: when each job last ran, what failed, and the summary the dashboard shows.
+from __future__ import annotations
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+from app.models.sync import (MODE_FULL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL, STATUS_RUNNING, STATUS_SUCCESS, SyncLease, SyncRun, SyncState)
+from app.sync.autosync_settings import AutoSyncSettings
+from app.sync.lease import db_now
+from app.sync.service import AUTOMATIC, KIND, KIND_OPEN_RECEIPTS, ORIGIN, SCOPE
+
+RECEIPTS, QUALITY = "receipts", "quality"
+AREAS: dict[str, tuple[str, ...]] = {RECEIPTS: ("stock.picking", "stock.move"), QUALITY: ("quality.alert.stage", "quality.alert")}
+MODELS = AREAS[RECEIPTS] + AREAS[QUALITY]
+STOPPED = "stopped"                                    # a run that ended because nobody needed it any more: not a failure
+BLOCKING = frozenset({"auth_failed", "access_denied", "bad_configuration", "insecure_transport"})      # retrying cannot help
+SLOW_RETRY = frozenset({"tls_failed", "host_unresolved"})
+FIRST_RETRY, LAST_RETRY = timedelta(minutes=1), timedelta(minutes=30)
+
+NOT_SYNCED, SYNCING, SYNCED, FAILED, PARTIAL, STALE = "not_synced", "syncing", "synced", "failed", "partial", "stale"
+MESSAGES = {
+    "auth_failed": "Odoo did not accept the API key.", "access_denied": "The Odoo account may not read this data.",
+    "timeout": "Odoo did not answer in time.", "connection_failed": "The Odoo server could not be reached.",
+    "tls_failed": "The certificate of the Odoo server could not be verified.", "host_unresolved": "The Odoo server name was not found.",
+    "bad_response": "The answer from Odoo could not be read.", "http_status": "Odoo answered with an unexpected status.",
+    "database_error": "The dashboard database reported an error.", "stale_run": "A sync was interrupted.",
+    "lease_lost": "Another sync took over.", "limit": "A sync stopped at its record limit."}
+OTHER_MESSAGE = "The last sync did not complete."
+
+
+def _kind():
+    return SyncRun.reconcile_report[KIND].as_string()
+
+def _covers_model():                                   # every run except the hourly recheck of known receipts
+    return or_(_kind().is_(None), _kind() != KIND_OPEN_RECEIPTS)
+
+def _of(model: str):
+    return SyncRun.source_environment == SOURCE_TEST, SyncRun.model == model
+
+def last_covered(session: Session, model: str) -> datetime | None:
+    return session.scalar(select(SyncRun.started_at).where(*_of(model), SyncRun.status == STATUS_SUCCESS, _covers_model())
+                          .order_by(SyncRun.id.desc()).limit(1))
+
+def last_full(session: Session, model: str) -> tuple[datetime | None, str | None]:
+    row = session.execute(select(SyncRun.started_at, SyncRun.reconcile_report[SCOPE].as_string()).where(
+        *_of(model), SyncRun.status == STATUS_SUCCESS, SyncRun.mode == MODE_FULL).order_by(SyncRun.id.desc()).limit(1)).first()
+    return (row[0], row[1]) if row else (None, None)
+
+def last_recheck(session: Session, model: str) -> datetime | None:
+    return session.scalar(select(SyncRun.started_at).where(*_of(model), SyncRun.status == STATUS_SUCCESS, _kind() == KIND_OPEN_RECEIPTS)
+                          .order_by(SyncRun.id.desc()).limit(1))
+
+def newest(session: Session, model: str) -> SyncRun | None:
+    return session.scalar(select(SyncRun).where(*_of(model), SyncRun.status != STATUS_RUNNING).order_by(SyncRun.id.desc()).limit(1))
+
+def last_start(session: Session) -> datetime | None:
+    return session.scalar(select(func.max(SyncRun.started_at)).where(SyncRun.source_environment == SOURCE_TEST, SyncRun.model.in_(MODELS)))
+
+def _failures(session: Session, *models: str) -> tuple[int, SyncRun | None]:
+    of = SyncRun.source_environment == SOURCE_TEST, SyncRun.model.in_(models)
+    good = session.scalar(select(func.max(SyncRun.id)).where(*of, SyncRun.status == STATUS_SUCCESS)) or 0
+    bad = list(session.scalars(select(SyncRun).where(*of, SyncRun.id > good, SyncRun.status.in_((STATUS_FAILED, STATUS_PARTIAL)),
+                                                     or_(SyncRun.error_code.is_(None), SyncRun.error_code.not_in((STOPPED, "stale_run"))))
+                               .order_by(SyncRun.id.desc()).limit(20)))
+    return len(bad), (bad[0] if bad else None)
+
+def blocked_by(session: Session, since: datetime | None) -> str | None:
+    _, run = _failures(session, *MODELS)
+    if run is None or run.error_code not in BLOCKING or (since is not None and run.started_at < since):
+        return None
+    return run.error_code if (run.reconcile_report or {}).get(ORIGIN) == AUTOMATIC else None      # a mistyped key in a manual run stops nothing
+
+def retry_at(session: Session, model: str) -> datetime | None:
+    times = []
+    for models in (MODELS, (model,)):
+        count, run = _failures(session, *models)
+        if run is not None:
+            wait = LAST_RETRY if run.error_code in SLOW_RETRY else min(FIRST_RETRY * 2 ** min(count - 1, 10), LAST_RETRY)
+            times.append((run.finished_at or run.started_at) + wait)
+    return max(times, default=None)
+
+
+def retry_long_job_at(session: Session, model: str, *, full: bool) -> datetime | None:
+    mine = (*_of(model), SyncRun.mode == MODE_FULL) if full else (*_of(model), _kind() == KIND_OPEN_RECEIPTS)
+    good = session.scalar(select(func.max(SyncRun.id)).where(*mine, SyncRun.status == STATUS_SUCCESS)) or 0
+    ends = list(session.scalars(select(func.coalesce(SyncRun.finished_at, SyncRun.started_at)).where(
+        *mine, SyncRun.id > good, SyncRun.status.in_((STATUS_FAILED, STATUS_PARTIAL)),
+        or_(SyncRun.error_code.is_(None), SyncRun.error_code != STOPPED)).order_by(SyncRun.id.desc()).limit(10)))
+    first, last = (timedelta(minutes=30), timedelta(hours=6)) if full else (timedelta(minutes=10), timedelta(hours=1))
+    return ends[0] + min(first * 2 ** (len(ends) - 1), last) if ends else None
+
+
+@dataclass(frozen=True)
+class SyncStatus:
+    state: str
+    automatic: bool                                    # polling is switched on, configured and not blocked
+    note: str | None                                   # why automatic sync is off, when it is
+    last_success_at: datetime | None                   # of the area that is furthest behind
+    next_at: datetime | None
+    running: str | None                                # the area being read right now
+    seen: int
+    expected: int | None
+    inserted: int
+    updated: int
+    error: str | None
+    stale: bool
+    versions: dict[str, int]                           # area -> changes whenever its stored data may have changed
+
+
+def _live_run(session: Session) -> SyncRun | None:
+    return session.scalar(select(SyncRun).join(SyncLease, (SyncLease.model == SyncRun.model) & (SyncLease.run_id == SyncRun.id)
+                                               & (SyncLease.source_environment == SyncRun.source_environment))
+                          .where(SyncRun.source_environment == SOURCE_TEST, SyncRun.status == STATUS_RUNNING, SyncRun.model.in_(MODELS),
+                                 SyncLease.expires_at > db_now(session)).order_by(SyncRun.id.desc()).limit(1))
+
+def _version(session: Session, models: tuple[str, ...]) -> int:
+    out = 0
+    for model in models:
+        done = (*_of(model), SyncRun.status != STATUS_RUNNING)
+        changed = session.scalar(select(func.max(SyncRun.id)).where(*done, (SyncRun.records_inserted + SyncRun.records_updated) > 0)) or 0
+        bad = session.scalar(select(func.max(SyncRun.id)).where(*done, SyncRun.status != STATUS_SUCCESS)) or 0
+        # the first success after a failure completes what the failed run had already stored
+        repaired = session.scalar(select(func.min(SyncRun.id)).where(*done, SyncRun.status == STATUS_SUCCESS, SyncRun.id > bad)) or 0 if bad else 0
+        out += changed + repaired
+    return out
+
+def _area_of(model: str) -> str:
+    return next(area for area, models in AREAS.items() if model in models)
+
+def summary(session: Session, settings: AutoSyncSettings, now: datetime, *, since: datetime | None = None) -> SyncStatus:
+    states = {m: session.get(SyncState, (SOURCE_TEST, m), populate_existing=True) for m in MODELS}
+    done = [s.last_success_at if s is not None else None for s in states.values()]
+    last_success = None if any(d is None for d in done) else min(done)
+    finished = {m: newest(session, m) for m in MODELS}
+    bad = [r for r in finished.values() if r is not None and r.status != STATUS_SUCCESS and r.error_code != STOPPED]
+    problem = max(bad, key=lambda r: r.id, default=None)
+    run = _live_run(session)
+    blocked = blocked_by(session, since) if settings.ready else None
+    automatic = settings.ready and blocked is None
+    stale = automatic and (last_success is None or now - last_success > settings.stale_after)
+    if run is not None:
+        state = SYNCING
+    elif problem is not None:
+        state = PARTIAL if problem.status == STATUS_PARTIAL else FAILED
+    elif last_success is None:
+        state = NOT_SYNCED
+    else:
+        state = STALE if stale else SYNCED
+    next_at = None
+    if automatic and run is None:
+        times = []
+        for model in MODELS:
+            covered, wait = last_covered(session, model), retry_at(session, model)
+            due = covered + settings.interval if covered is not None else now
+            times.append(max(due, wait) if wait is not None else due)
+        next_at = max(min(times), now)
+    recent = _last_poll(session)
+    expected = None
+    if run is not None and run.mode == MODE_FULL:
+        expected = session.scalar(select(SyncRun.records_seen).where(*_of(run.model), SyncRun.status == STATUS_SUCCESS, SyncRun.mode == MODE_FULL)
+                                  .order_by(SyncRun.id.desc()).limit(1))
+    note = settings.problem if settings.enabled and settings.problem else None if settings.enabled else "Automatic sync is switched off."
+    if blocked is not None:
+        note = MESSAGES.get(blocked, OTHER_MESSAGE) + " Automatic sync has stopped until the backend is restarted with a corrected configuration."
+    return SyncStatus(state=state, automatic=automatic, note=note, last_success_at=last_success, next_at=next_at,
+                      running=_area_of(run.model) if run is not None else None, seen=run.records_seen if run is not None else 0, expected=expected,
+                      inserted=recent[0], updated=recent[1], stale=stale, versions={a: _version(session, m) for a, m in AREAS.items()},
+                      error=None if problem is None else MESSAGES.get(problem.error_code or "limit", OTHER_MESSAGE))
+
+def _last_poll(session: Session) -> tuple[int, int]:
+    ids = [session.scalar(select(func.max(SyncRun.id)).where(*_of(m), SyncRun.status == STATUS_SUCCESS, _covers_model())) for m in MODELS]
+    row = session.execute(select(func.sum(SyncRun.records_inserted), func.sum(SyncRun.records_updated)).where(
+        SyncRun.id.in_([i for i in ids if i is not None]))).one()
+    return int(row[0] or 0), int(row[1] or 0)

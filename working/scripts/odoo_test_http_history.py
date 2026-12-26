@@ -13,6 +13,7 @@ for _p in (os.path.dirname(_HERE), _HERE):
         sys.path.insert(0, _p)
 
 import odoo_test_http as _base  # noqa: E402
+from app.sync.odoo_https import extract_message as _extract  # noqa: E402  (one parser, so message text is dropped in one place)
 from app.sync.provider import ProviderError  # noqa: E402
 from app.sync.ready_history import HistoryMessage  # noqa: E402
 
@@ -34,25 +35,6 @@ def _ids(values: Any) -> list[int]:
 
 def _bad_reply() -> ProviderError:
     return ProviderError("bad_response", "The Odoo response could not be read.")
-
-def _extract(row: Any) -> HistoryMessage:
-    if not isinstance(row, dict) or not _is_id(row.get("id")):
-        raise _bad_reply()
-    message_id, date, entries = row["id"], row.get("date"), row.get("trackingValues")
-    if not isinstance(date, str) or not isinstance(entries, list):
-        return HistoryMessage(message_id, "", readable=False)
-    changes = []
-    for entry in entries:
-        if not isinstance(entry, dict) or not isinstance(entry.get("fieldName"), str):
-            return HistoryMessage(message_id, "", readable=False)
-        if entry["fieldName"] != "state" or entry.get("fieldType") != "selection":
-            continue
-        old, new = entry.get("oldValue"), entry.get("newValue")
-        old, new = (old.get("value") if isinstance(old, dict) else None), (new.get("value") if isinstance(new, dict) else None)
-        if not (_is_id(entry.get("id")) and isinstance(old, str) and isinstance(new, str) and len(old) <= 64 and len(new) <= 64):
-            return HistoryMessage(message_id, "", readable=False)
-        changes.append((entry["id"], old, new))
-    return HistoryMessage(message_id, date[:19], tuple(changes))
 
 
 class OdooTestHttpHistoryReader:

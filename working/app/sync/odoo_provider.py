@@ -14,10 +14,11 @@ READ_METHODS: frozenset[str] = frozenset({"fields_get", "search_read"})
 MAX_PAGE_SIZE = 500
 FIELD_ATTRIBUTES = ["string", "type", "relation", "store"]
 
-# The only two orderings the provider ever builds, and the only scalar field types it will approve.
+# The only ordering the provider ever builds, and the only scalar field types it will approve. Changed records are read in id
+# order too: Odoo stores write_date with microseconds but returns whole seconds, so a write_date cursor could repeat a page for ever.
 ORDER_FULL = "id asc"
-ORDER_INCREMENTAL = "write_date asc, id asc"
-ALLOWED_ORDERS: frozenset[str] = frozenset({ORDER_FULL, ORDER_INCREMENTAL})
+ALLOWED_ORDERS: frozenset[str] = frozenset({ORDER_FULL})
+RECHECK_MODELS: frozenset[str] = frozenset({"stock.picking"})      # the only model whose known records may be re-read by id
 SCALAR_FIELD_TYPES: frozenset[str] = frozenset({
     "char", "text", "integer", "float", "monetary", "boolean", "date", "datetime", "selection",
 })
@@ -122,22 +123,28 @@ class OdooReadOnlyProvider:
             raise ProviderError("bad_request", "The id cursor must be a whole number of zero or more.")
         if after_write_date is not None and not valid_odoo_datetime(after_write_date):
             raise ProviderError("bad_request", "The modification-time cursor is not a valid timestamp.")
+        domain: list = [["id", ">", after_id]] if after_id is not None else []
         if incremental:
-            order = ORDER_INCREMENTAL
-            domain: list = []
-            if after_write_date is not None:
-                domain = ["|", ["write_date", ">", after_write_date],
-                          "&", ["write_date", "=", after_write_date], ["id", ">", after_id or 0]]
-        else:
-            order = ORDER_FULL
-            domain = [["id", ">", after_id]] if after_id is not None else []
+            if after_write_date is None:
+                raise ProviderError("bad_request", "Changed records need a time to start from.")
+            domain = [["write_date", ">=", after_write_date], ["id", ">", after_id or 0]]
         domain = [list(t) if isinstance(t, list) else t for t in RECEIPT_DOMAIN_FILTERS.get(model, [])] + domain   # receipts: the fixed filter only
         wanted = list(dict.fromkeys(list(fields) + ["id"] + (["write_date"] if incremental else [])))
         rows = self._call(model, "search_read", [domain],
-                          {"fields": wanted, "limit": limit + 1, "order": order})
+                          {"fields": wanted, "limit": limit + 1, "order": ORDER_FULL})
         if not isinstance(rows, list) or any(not isinstance(r, dict) or not isinstance(r.get("id"), int) for r in rows):
             raise ProviderError("bad_response", "Unexpected record response.")
         return Page(records=[restrict_relations(model, r) for r in rows[:limit]], has_more=len(rows) > limit)
+
+    def fetch_by_ids(self, model: str, fields: tuple[str, ...], ids: list[int]) -> list[dict[str, Any]]:
+        if model not in RECHECK_MODELS or not isinstance(ids, list) or not 1 <= len(ids) <= MAX_PAGE_SIZE or not all(_plain_int(i, 1) for i in ids):
+            raise _bad_request()
+        enforce_approved_list(model, fields)
+        domain = [list(t) if isinstance(t, list) else t for t in RECEIPT_DOMAIN_FILTERS[model]] + [["id", "in", list(ids)]]
+        rows = self._call(model, "search_read", [domain], {"fields": list(dict.fromkeys(list(fields) + ["id"])), "limit": len(ids), "order": ORDER_FULL})
+        if not isinstance(rows, list) or any(not isinstance(r, dict) or r.get("id") not in set(ids) for r in rows):
+            raise ProviderError("bad_response", "Unexpected record response.")
+        return [restrict_relations(model, r) for r in rows]
 
 def lookup_shape(model: str, ids: list[int], *, scoped: bool, include_inactive: bool) -> tuple[list, list[str]]:
     domain = [list(t) if isinstance(t, list) else t for t in RECEIPT_DOMAIN_FILTERS.get(model, [])] if scoped else []
@@ -200,24 +207,25 @@ def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
     domain = args[0]
     if not isinstance(domain, list) or domain[:len(fixed)] != fixed:               # the model's fixed filter must lead, exactly
         raise _bad_request()
-    if not _valid_domain(domain[len(fixed):], order):
+    if not _valid_domain(domain[len(fixed):], model):
         raise _bad_request()
 
-def _valid_domain(domain: Any, order: str) -> bool:
-    if not isinstance(domain, list):
+def _valid_domain(domain: Any, model: str) -> bool:
+    """Everything, everything after an id, known ids (``RECHECK_MODELS``), or everything changed since a time after an id."""
+    if not isinstance(domain, list) or not all(isinstance(c, list) and len(c) == 3 for c in domain):
         return False
     if domain == []:
         return True
-    if order == ORDER_FULL:
-        return (len(domain) == 1 and isinstance(domain[0], list) and len(domain[0]) == 3
-                and domain[0][0] == "id" and domain[0][1] == ">" and _plain_int(domain[0][2], 0))
-    if len(domain) != 5 or domain[0] != "|" or domain[2] != "&":
+    if len(domain) == 1:
+        field, operator, value = domain[0]
+        if field == "id" and operator == "in":
+            return model in RECHECK_MODELS and isinstance(value, list) and 1 <= len(value) <= MAX_PAGE_SIZE and all(_plain_int(i, 1) for i in value)
+        return field == "id" and operator == ">" and _plain_int(value, 0)
+    if len(domain) != 2:
         return False
-    after, equal, tie = domain[1], domain[3], domain[4]
-    return (isinstance(after, list) and len(after) == 3 and after[:2] == ["write_date", ">"]
-            and valid_odoo_datetime(after[2])
-            and isinstance(equal, list) and equal == ["write_date", "=", after[2]]
-            and isinstance(tie, list) and len(tie) == 3 and tie[:2] == ["id", ">"] and _plain_int(tie[2], 0))
+    changed, after = domain
+    return (changed[:2] == ["write_date", ">="] and valid_odoo_datetime(changed[2])
+            and after[:2] == ["id", ">"] and _plain_int(after[2], 0))
 
 def _shape(value: object) -> str:
     def one(v: object) -> str:

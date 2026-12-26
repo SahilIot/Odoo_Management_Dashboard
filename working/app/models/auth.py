@@ -59,6 +59,16 @@ class RevokedToken(Base):
     __table_args__ = (Index("ix_revoked_tokens_expires_at", "expires_at"),)
 
 
+class ActiveSession(Base):
+    __tablename__ = "active_sessions"
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigIntPK, ForeignKey("users.id"), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
+    last_heartbeat_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
+    refresh_requested_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    __table_args__ = (Index("ix_active_sessions_last_heartbeat_at", "last_heartbeat_at"),)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)

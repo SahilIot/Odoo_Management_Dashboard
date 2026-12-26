@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 import httpx
-from desktop.api import aging_models, backorder_models, dropship_models, gr_models, incoming_models, models, nem_models
+from desktop.api import aging_models, backorder_models, dropship_models, gr_models, incoming_models, models, nem_models, sync_models
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
 from desktop.config import DEFAULT_BACKEND_URL, is_loopback_host, validate_backend_url
@@ -133,6 +133,13 @@ class ApiClient:
 
     def list_departments(self) -> list[models.DepartmentRow]:
         return models.parse_list(self._request("GET", "/admin/departments"), models.parse_department_row)
+
+    #  the shared Odoo sync
+    def heartbeat(self) -> sync_models.SyncStatus:
+        return sync_models.parse_sync_status(self._request("POST", "/sync/heartbeat"))
+
+    def request_sync(self) -> tuple[str, sync_models.SyncStatus]:
+        return sync_models.parse_refresh(self._request("POST", "/sync/refresh"))
 
     #  the six lists (read-only)
     @staticmethod

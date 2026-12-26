@@ -227,14 +227,27 @@ class RecordTable(QTableWidget, Themed):
             shortcut.activated.connect(self._activate_current)
         self._restyle()
 
-    def set_rows(self, rows: Sequence[Sequence[Cell | QTableWidgetItem]]) -> None:
+    def set_rows(self, rows: Sequence[Sequence[Cell | QTableWidgetItem]], to_top: bool = True) -> None:
         self.hovered_row = -1
         self.clearSelection()
         self.setRowCount(len(rows))
         for r, cells in enumerate(rows):
             for c, cell in enumerate(cells):
                 self.setItem(r, c, cell.item() if isinstance(cell, Cell) else cell)
-        self.scrollToTop()
+        if to_top:
+            self.scrollToTop()
+
+    def place(self) -> tuple[int, int, int]:
+        first = self.rowAt(0)
+        chosen = self.selectionModel().selectedRows()
+        return chosen[0].row() if chosen else -1, first, -self.rowViewportPosition(first) if first >= 0 else 0
+
+    def restore_place(self, selected: int, first: int, hidden: int) -> None:
+        if selected >= 0:
+            self.setCurrentCell(selected, 0)
+        if first >= 0:
+            self.doItemsLayout()                                  # the new rows need their positions before the list can be scrolled
+            self.verticalScrollBar().setValue(self.verticalHeader().sectionPosition(first) + hidden)
 
     def _activate_current(self) -> None:
         if self.currentRow() >= 0:

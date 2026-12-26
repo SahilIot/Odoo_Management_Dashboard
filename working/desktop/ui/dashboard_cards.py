@@ -1,6 +1,7 @@
 from __future__ import annotations
+import time
 from datetime import date
-from typing import Callable, Mapping
+from typing import Callable, Iterable, Mapping
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
@@ -12,6 +13,7 @@ from desktop.api.incoming_models import ORIGIN_SOURCE_HISTORY
 from desktop.api.client import ApiClient
 from desktop.api.errors import ApiError, SessionExpired
 from desktop.api.purchase_models import validate_record_link
+from desktop.api.sync_models import QUALITY, RECEIPTS
 from desktop.ui import motion
 from desktop.ui.backorders_section import NOT_SYNCED as LINKS_NOT_SYNCED, BackordersSection
 from desktop.ui.components import CountLabel, CrossFade, IconTile, RefreshButton, mix
@@ -50,6 +52,7 @@ CLEAR_TEXT = "All clear"
 # (width, cards per row): the first width that fits decides, so the six cards share one row, stand three and three, in pairs or in one column
 COLUMNS_FROM = ((1680, 6), (860, 3), (600, 2), (0, 1))
 CARD_HEIGHT = 150
+RECOUNT_AFTER = 15 * 60                                  # seconds: records reach 48 hours, 3 days, ... without any change in the source system
 
 class DashboardCard(QPushButton, Themed):
    
@@ -233,6 +236,7 @@ class CardsDashboardPage(QWidget, Themed):
     session_expired = Signal()
     view_changed = Signal(str)                           # "home" or a card key
     count_changed = Signal(str, object)                  # card key, count or None
+    sync_requested = Signal()                            # a Refresh button was pressed
 
     def __init__(self, tokens: Tokens, api: ApiClient | None = None, runner: TaskRunner | None = None, parent: QWidget | None = None,
                  *, username: str = "", opener: Callable[[str], bool] = default_opener):
@@ -243,7 +247,10 @@ class CardsDashboardPage(QWidget, Themed):
         self.loaded = False
         self._generation = 0
         self._waiting = 0                                # count requests of the current round that have not answered yet
-        self._failures = 0
+        self._broken: set[str] = set()                   # cards whose last request failed
+        self._quiet = False                              # the running round is a background refresh
+        self._missed: set[str] = set()                   # cards with newer data that could not be read yet
+        self._counted_at = 0.0
         self._as_of: dict[str, str | None] = {}
         self._first: dict[str, tuple] = {}               # card key -> (record, link base, record type)
         self.stack = QStackedWidget()
@@ -310,7 +317,7 @@ class CardsDashboardPage(QWidget, Themed):
             facts.addLayout(line)
         facts.addStretch(1)
         self.refresh_button = RefreshButton(tokens, "Refresh dashboard counts")
-        self.refresh_button.clicked.connect(self.reload_counts)
+        self.refresh_button.clicked.connect(self._refresh_clicked)
         head.addLayout(words, 1)
         head.addLayout(facts, 0)
         head.addSpacing(8)
@@ -399,6 +406,7 @@ class CardsDashboardPage(QWidget, Themed):
         for page in self.details.values():
             self.detail_stack.addWidget(page)
             page.session_expired.connect(self.session_expired)
+            page.section.refresh_button.clicked.connect(lambda _=False: self.sync_requested.emit())
         for card in self.cards:
             card.clicked.connect(lambda _=False, key=card.key: self.open_detail(key))
 
@@ -468,21 +476,60 @@ class CardsDashboardPage(QWidget, Themed):
         for page in self.details.values():
             page.invalidate()
 
+    def _refresh_clicked(self) -> None:
+        self.reload_counts()                                     # the stored data at once; a new sync follows when the service allows it
+        self.sync_requested.emit()
+
     def reload_counts(self) -> None:
         if not self.connected:
             return
-        self._generation += 1
-        generation = self._generation
         self.loaded = True
         self.status.hide()
-        self._failures, self._waiting = 0, len(self.cards)
+        self._broken.clear()
+        self._missed.clear()
         self.refresh_button.begin()
         self._show_date()
         for card in self.cards:
             card.set_loading()
+        self._count({card.key for card in self.cards}, quiet=False)
+
+    def refresh_areas(self, areas: Iterable[str]) -> None:
+        areas = set(areas)
+        self._refresh_quietly({key for key in self.details if (QUALITY if key == "aging" else RECEIPTS) in areas})
+
+    def catch_up(self) -> None:
+        page = self.details.get(self.current_view)
+        if self.loaded and time.monotonic() - self._counted_at > RECOUNT_AFTER:
+            self._refresh_quietly(set(self.details))
+        elif page is not None and page.section.outdated:
+            page.section.refresh_quietly()
+        self._count_missed()
+
+    def _refresh_quietly(self, keys: set[str]) -> None:
+        if not self.connected or not self.loaded:
+            return
+        for key in keys:
+            section = self.details[key].section
+            section.refresh_quietly() if key == self.current_view else section.mark_outdated()
+        self._missed |= keys
+        self._count_missed()
+
+    def _count_missed(self) -> None:
+        if self._missed and self._waiting <= 0 and self.connected:
+            keys, self._missed = self._missed, set()
+            self._count(keys, quiet=True)
+
+    def _count(self, keys: set[str], quiet: bool) -> None:
+        self._generation += 1
+        generation = self._generation
+        self._quiet, self._waiting = quiet, len(keys)
+        if len(keys) == len(self.cards):
+            self._counted_at = time.monotonic()
         for card, fetch in ((self.nem_card, self._api.list_nem_delays), (self.backorder_card, self._api.list_backorders), (self.ready_card, self._api.list_incoming_qc_ready),
                             (self.aging_card, self._api.list_incoming_qc_aging), (self.gr_card, self._api.list_gr_pending),
                             (self.dropship_card, self._api.list_dropship_delayed)):
+            if card.key not in keys:
+                continue
             self._runner.submit(lambda fetch=fetch: fetch(page=1, page_size=1),
                                 lambda data, card=card: self._counted(generation, card, data),
                                 lambda exc, card=card: self._failed(generation, card, exc))
@@ -560,6 +607,9 @@ class CardsDashboardPage(QWidget, Themed):
             self._first.pop(card.key, None)
             state = sync_state(data.sync)[0] if card is self.aging_card else self._receipt_state(card, data)
             row.show_record(state or "Nothing waiting", "", "", False)
+        self._broken.discard(card.key)
+        if not self._broken:
+            self.status.hide()
         self._answered()
 
     def _receipt_state(self, card: DashboardCard, data) -> str | None:       # why an empty list may not mean "nothing waiting"
@@ -575,7 +625,11 @@ class CardsDashboardPage(QWidget, Themed):
         if isinstance(exc, SessionExpired):
             self.session_expired.emit()
             return
-        self._failures += 1
+        if self._quiet:                                          # the figures on screen stay; they are read again at the next occasion
+            self._missed.add(card.key)
+            self._answered()
+            return
+        self._broken.add(card.key)
         self._as_of.pop(card.key, None)
         self._first.pop(card.key, None)
         self.first_rows[card.key].show_record("Not available", "", "", False)
@@ -589,8 +643,9 @@ class CardsDashboardPage(QWidget, Themed):
     def _answered(self) -> None:
         self._waiting -= 1
         self._show_sync()
-        if self._waiting <= 0:
-            self.refresh_button.finish(ok=self._failures == 0)
+        if self._waiting <= 0 and not self._quiet:
+            self.refresh_button.finish(ok=not self._broken)
+            self._count_missed()
 
     #  date and synchronisation 
     def _show_date(self) -> None:
