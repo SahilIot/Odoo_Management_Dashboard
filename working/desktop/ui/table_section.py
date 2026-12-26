@@ -150,6 +150,7 @@ class TableSection(QWidget, Themed):
     NOTE: str | None = None
     LINK_MODEL = RECEIPT_MODEL
     SEARCH_HINT = "Search reference, order or supplier"
+    COMPANIES: tuple[tuple[str, str], ...] = COMPANY_OPTIONS                 # a section of one company offers only that one
     STATUS_FILTER: tuple[str, tuple[tuple[str, str], ...]] | None = None     # (name, options); each option key is what ``status_of`` returns
     GROUP_FILTER: tuple[str, tuple[tuple[str, str], ...]] | None = None      # (name, options); answered by the service, see View.group
     DATE_FILTER: tuple[str, tuple[tuple[str, str], ...]] | None = None

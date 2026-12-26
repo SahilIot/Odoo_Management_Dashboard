@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 from datetime import date
 from typing import Callable, Mapping
@@ -17,6 +16,7 @@ from desktop.ui import motion
 from desktop.ui.backorders_section import NOT_SYNCED as LINKS_NOT_SYNCED, BackordersSection
 from desktop.ui.components import CountLabel, CrossFade, IconTile, RefreshButton, mix
 from desktop.ui.detail_page import DetailPage
+from desktop.ui.dropship_section import SYNC_FAILED as DROPSHIP_SYNC_FAILED, DropshipSection
 from desktop.ui.formatting import long_date, parse_utc, stamp_ist
 from desktop.ui.gr_entries_section import GrEntriesSection
 from desktop.ui.incoming_qc_section import IncomingQcSection
@@ -41,14 +41,15 @@ READY_CAPTION = "Ready for more than 48 hours"
 AGING_CAPTION = "In the current stage for 3 days or more"
 GR_TITLE = "GR Entries — Pending 3+ Days"
 GR_CAPTION = "Created 3 days or more ago"
+DROPSHIP_TITLE = "NEI Dropship — Delayed Orders"
+DROPSHIP_CAPTION = "24 h or more past the Scheduled Date"
 VIEW_DETAILS = "View Details →"
 BACK_TEXT = "← Back to Dashboard"
 UNAVAILABLE = "—"
 CLEAR_TEXT = "All clear"
-# (width, cards per row): the first width that fits decides, so the five cards share one row or stand three and two
-COLUMNS_FROM = ((1400, 5), (860, 3), (600, 2), (0, 1))
+# (width, cards per row): the first width that fits decides, so the six cards share one row, stand three and three, in pairs or in one column
+COLUMNS_FROM = ((1680, 6), (860, 3), (600, 2), (0, 1))
 CARD_HEIGHT = 150
-
 
 class DashboardCard(QPushButton, Themed):
    
@@ -181,7 +182,6 @@ class DashboardCard(QPushButton, Themed):
         self.action_label.setStyleSheet(css("accent", "font_caption", "weight_semibold"))
         self._lifted(self._lift.value)
 
-
 class FirstRecordRow(QWidget, Themed):
     def __init__(self, tokens: Tokens, title: str, icon: str, accent: str, open_record: Callable[[], None], last: bool):
         super().__init__()
@@ -228,7 +228,6 @@ class FirstRecordRow(QWidget, Themed):
         for label, role, weight in ((self.name, "text_secondary", "weight_regular"), (self.reference, "text", "weight_semibold"),
                                     (self.supplier, "text_secondary", "weight_regular"), (self.measure, "text", "weight_medium")):
             label.setStyleSheet(f"color: {t[role]}; font-size: {t['font_body']}pt; font-weight: {t[weight]}; background: transparent; border: none;")
-
 
 class CardsDashboardPage(QWidget, Themed):
     session_expired = Signal()
@@ -325,7 +324,8 @@ class CardsDashboardPage(QWidget, Themed):
         self.ready_card = DashboardCard(tokens, "ready", READY_TITLE, "inventory", "amber", READY_CAPTION, ("warning", "Past 48 h"))
         self.aging_card = DashboardCard(tokens, "aging", AGING_TITLE, "alert_shield", "rose", AGING_CAPTION, ("overdue", "Aging"))
         self.gr_card = DashboardCard(tokens, "gr", GR_TITLE, "receipt", "emerald", GR_CAPTION, ("warning", "Pending"))
-        self.cards = (self.nem_card, self.backorder_card, self.ready_card, self.aging_card, self.gr_card)
+        self.dropship_card = DashboardCard(tokens, "dropship", DROPSHIP_TITLE, "purchase", "amber", DROPSHIP_CAPTION, ("warning", "Past 24 h"))
+        self.cards = (self.nem_card, self.backorder_card, self.ready_card, self.aging_card, self.gr_card, self.dropship_card)
         self.status = self._plain("", "cards_status", True)
         self.status.hide()
         col.addWidget(self.status)
@@ -340,7 +340,7 @@ class CardsDashboardPage(QWidget, Themed):
         titles.setContentsMargins(18, 0, 18, 10)
         titles.setSpacing(2)
         self.first_title = self._plain("Look at these first", "first_title")
-        self.first_note = self._plain("The record at the top of each list: highest Delay Count, oldest backorder, longest in Ready, longest in stage and oldest GR entry.",
+        self.first_note = self._plain("The record at the top of each list: highest Delay Count, oldest backorder, longest in Ready, longest in stage, oldest GR entry and longest overdue dropship.",
                                       "first_note", True)
         titles.addWidget(self.first_title)
         titles.addWidget(self.first_note)
@@ -348,15 +348,16 @@ class CardsDashboardPage(QWidget, Themed):
         self.first_rows: dict[str, FirstRecordRow] = {}
         for i, (key, title, icon, accent) in enumerate((("nem", "Delayed orders", "truck", "coral"), ("backorder", "Backorders", "follow_up", "coral"),
                                                         ("ready", "Ready receipts", "inventory", "amber"),
-                                                        ("aging", "Stage aging", "alert_shield", "rose"), ("gr", "GR pending", "receipt", "emerald"))):
-            self.first_rows[key] = FirstRecordRow(tokens, title, icon, accent, lambda k=key: self.open_first(k), last=i == 4)
+                                                        ("aging", "Stage aging", "alert_shield", "rose"), ("gr", "GR pending", "receipt", "emerald"),
+                                                        ("dropship", "NEI Dropship", "purchase", "amber"))):
+            self.first_rows[key] = FirstRecordRow(tokens, title, icon, accent, lambda k=key: self.open_first(k), last=i == 5)
             panel.addWidget(self.first_rows[key])
         col.addWidget(self.first_panel)
         col.addStretch(1)
         self.home.setWidget(canvas)
         self.stack.addWidget(self.home)
         self._columns: int | None = None
-        self._layout_cards(5)
+        self._layout_cards(3)
 
     #  details 
     def _build_details(self, tokens: Tokens, api: ApiClient | None, runner: TaskRunner | None) -> None:
@@ -392,7 +393,9 @@ class CardsDashboardPage(QWidget, Themed):
         self.ready_detail = DetailPage(tokens, READY_TITLE, IncomingQcSection(tokens, api, runner), icon="inventory", accent="amber")
         self.aging_detail = DetailPage(tokens, AGING_TITLE, StageAgingSection(tokens, api, runner), icon="alert_shield", accent="rose")
         self.gr_detail = DetailPage(tokens, GR_TITLE, GrEntriesSection(tokens, api, runner), icon="receipt", accent="emerald")
-        self.details = {"nem": self.nem_detail, "backorder": self.backorder_detail, "ready": self.ready_detail, "aging": self.aging_detail, "gr": self.gr_detail}
+        self.dropship_detail = DetailPage(tokens, DROPSHIP_TITLE, DropshipSection(tokens, api, runner), icon="purchase", accent="amber")
+        self.details = {"nem": self.nem_detail, "backorder": self.backorder_detail, "ready": self.ready_detail, "aging": self.aging_detail, "gr": self.gr_detail,
+                        "dropship": self.dropship_detail}
         for page in self.details.values():
             self.detail_stack.addWidget(page)
             page.session_expired.connect(self.session_expired)
@@ -408,7 +411,7 @@ class CardsDashboardPage(QWidget, Themed):
             self.grid.takeAt(0)
         for i, card in enumerate(self.cards):
             self.grid.addWidget(card, i // columns, i % columns)
-        for c in range(5):
+        for c in range(6):
             self.grid.setColumnStretch(c, 1 if c < columns else 0)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -478,7 +481,8 @@ class CardsDashboardPage(QWidget, Themed):
         for card in self.cards:
             card.set_loading()
         for card, fetch in ((self.nem_card, self._api.list_nem_delays), (self.backorder_card, self._api.list_backorders), (self.ready_card, self._api.list_incoming_qc_ready),
-                            (self.aging_card, self._api.list_incoming_qc_aging), (self.gr_card, self._api.list_gr_pending)):
+                            (self.aging_card, self._api.list_incoming_qc_aging), (self.gr_card, self._api.list_gr_pending),
+                            (self.dropship_card, self._api.list_dropship_delayed)):
             self._runner.submit(lambda fetch=fetch: fetch(page=1, page_size=1),
                                 lambda data, card=card: self._counted(generation, card, data),
                                 lambda exc, card=card: self._failed(generation, card, exc))
@@ -493,13 +497,25 @@ class CardsDashboardPage(QWidget, Themed):
                 card.chip.hide()                                # nothing verified yet is not the same as "all clear"
         elif card is self.aging_card:
             self._count_aging(data)
-        elif card is self.backorder_card and not data.synced:
+        elif card in (self.backorder_card, self.dropship_card) and not data.synced:
             card.set_count(data.total or None, "Run the receipt sync")
             card.chip.setVisible(True)
             card.chip.set_state("info", LINKS_NOT_SYNCED)
+        elif card is self.dropship_card:
+            self._count_dropship(data)
         else:
             card.set_count(data.total, BACKORDER_CAPTION if card is self.backorder_card else None)
         self._arrived(card, data)
+
+    def _count_dropship(self, data) -> None:
+        card = self.dropship_card
+        if data.last_failed:                                     # an incomplete sync must not look like an up-to-date list or "all clear"
+            card.set_count(data.total, "Sync failed · list may be out of date")
+            if not data.total:
+                card.chip.set_state("overdue", DROPSHIP_SYNC_FAILED)
+            return
+        oldest = f" · oldest {duration_text(data.oldest_seconds)}" if data.oldest_seconds is not None else ""
+        card.set_count(data.total, f"24 h or more overdue{oldest}" if oldest else DROPSHIP_CAPTION)
 
     def _count_aging(self, data) -> None:
         card, (state, names, failed) = self.aging_card, sync_state(data.sync)
@@ -527,6 +543,8 @@ class CardsDashboardPage(QWidget, Themed):
             return record.alert, f"{duration_text(record.seconds_in_stage)} in {record.stage}{label}"
         if key == "backorder":
             return record.number, f"{duration_text(record.pending_seconds)} pending"
+        if key == "dropship":
+            return record.number, f"{duration_text(record.overdue_seconds)} overdue"
         return record.number, f"{record.days_pending:,} day{'' if record.days_pending == 1 else 's'} pending"
 
     def _arrived(self, card: DashboardCard, data) -> None:
@@ -540,9 +558,16 @@ class CardsDashboardPage(QWidget, Themed):
             row.show_record(reference or "No number", first.supplier or "No supplier", measure, first.link is not None)
         else:
             self._first.pop(card.key, None)
-            state = sync_state(data.sync)[0] if card is self.aging_card else LINKS_NOT_SYNCED if card is self.backorder_card and not data.synced else None
+            state = sync_state(data.sync)[0] if card is self.aging_card else self._receipt_state(card, data)
             row.show_record(state or "Nothing waiting", "", "", False)
         self._answered()
+
+    def _receipt_state(self, card: DashboardCard, data) -> str | None:       # why an empty list may not mean "nothing waiting"
+        if card not in (self.backorder_card, self.dropship_card):
+            return None
+        if not data.synced:
+            return LINKS_NOT_SYNCED
+        return DROPSHIP_SYNC_FAILED if card is self.dropship_card and data.last_failed else None
 
     def _failed(self, generation: int, card: DashboardCard, exc: BaseException) -> None:
         if generation != self._generation:

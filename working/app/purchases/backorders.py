@@ -17,7 +17,6 @@ LINK = "backorder_id"                      # set by the source system on the rec
 MIN_AGE = timedelta(hours=48)              # "48 hours or longer": exactly 48 hours is included
 CLOSED_STATES = ("done", "cancel")
 
-
 @dataclass(frozen=True)
 class Backorder:
     id: int
@@ -29,11 +28,9 @@ class Backorder:
     created: datetime
     state: str
 
-
 @dataclass(frozen=True)
 class BackorderList(ReceiptList):
     synced: bool = True
-
 
 @dataclass(frozen=True)
 class BackorderPage:
@@ -42,7 +39,6 @@ class BackorderPage:
     truncated: bool
     as_of: datetime | None
     synced: bool
-
 
 def to_backorder(row) -> Backorder | None:
     if not rules.valid_record_id(row.odoo_id):
@@ -57,20 +53,17 @@ def to_backorder(row) -> Backorder | None:
     return Backorder(id=row.odoo_id, number=_text(d.get("name")), company=company, original=original, purchase=rules.relation_pair(d.get("purchase_id")),
                      supplier=rules.relation_pair(d.get("partner_id")), created=created, state=state)
 
-
 def age_of(b: Backorder, now: datetime) -> timedelta:
     return rules.as_utc(now) - b.created
 
-
-def links_synced(session: Session, scope: DepartmentScope) -> bool:
+def links_synced(session: Session, scope: DepartmentScope, field: str = LINK) -> bool:
     run = session.scalar(select(func.max(SyncRun.id)).where(SyncRun.source_environment == SOURCE_TEST, SyncRun.model == receipt_cache.PICKING,
                                                             SyncRun.mode == MODE_FULL, SyncRun.status == STATUS_SUCCESS))
     if run is None:
         return False
     rows = scoped_receipt_records(scope).where(OdooRecord.model == receipt_cache.PICKING)
     sample = session.scalar(rows.where(OdooRecord.last_run_id == run).limit(1)) or session.scalar(rows.order_by(OdooRecord.odoo_id).limit(1))
-    return sample is None or LINK in (sample.data or {})
-
+    return sample is None or field in (sample.data or {})
 
 def load(session: Session, scope: DepartmentScope) -> BackorderList:
     # The database drops rows that can never be listed; ``to_backorder`` still decides.
@@ -81,10 +74,8 @@ def load(session: Session, scope: DepartmentScope) -> BackorderList:
     found.sort(key=lambda b: (b.created, b.id))                                  # oldest first, then by id
     return BackorderList(tuple(found), cut, receipt_cache.receipt_as_of(session, scope), links_synced(session, scope))
 
-
 def get_backorder_cache(request: Request) -> ReceiptListCache:
     return app_cache(request, "purchase_backorder_cache", load)
-
 
 def listing(cache: ReceiptListCache, session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
             company: str | None = None) -> BackorderPage:

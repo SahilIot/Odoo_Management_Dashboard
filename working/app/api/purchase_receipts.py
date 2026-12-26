@@ -1,4 +1,4 @@
-# Purchase Receipt API router .-> DELAYED ORDERS, BACKORDERS PENDING 48+ HOURS and GR PENDING 3+ DAYS (NEM and NEI).
+# Purchase Receipt API router .-> DELAYED ORDERS, BACKORDERS PENDING 48+ HOURS and GR PENDING 3+ DAYS (NEM and NEI), DROPSHIP 24+ HOURS OVERDUE (NEI).
 from __future__ import annotations
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -8,8 +8,9 @@ from app.api.common import (Company, DEFAULT_PAGE_SIZE, MAX_PAGE, MAX_PAGE_SIZE,
 from app.api.deps import get_now, get_session
 from app.api.purchase_access import require_purchase_access
 from app.auth.service import Principal
-from app.purchases import backorders, gr_aging, nem_delays
+from app.purchases import backorders, dropship, gr_aging, nem_delays
 from app.purchases import receipts as rc
+from app.purchases.incoming_qc import MAX_PRODUCTS_SHOWN
 from app.purchases.list_cache import ReceiptListCache
 from app.purchases.links import build_receipt_url
 
@@ -91,6 +92,37 @@ class BackorderPage(BaseModel):
     synced: bool                               # false until a successful receipt sync has read the backorder links
     link: LinkInfo
 
+class DropshipItem(BaseModel):
+    id: int
+    number: str | None
+    company: str
+    purchase_order: Ref | None
+    sales_order: Ref | None
+    supplier: Ref | None
+    products: list[str]
+    product_count: int
+    scheduled_date: str
+    overdue_seconds: int
+    state: str
+    state_label: str
+    record_url: str | None
+
+class DropshipListPage(BaseModel):
+    title: str
+    min_hours: int
+    items: list[DropshipItem]
+    total: int
+    oldest_seconds: int | None
+    undated: int                               # open orders without a Scheduled Date; they are not part of the list
+    page: int
+    page_size: int
+    pages: int
+    as_of: str | None
+    truncated: bool
+    synced: bool                               # false until a successful receipt sync has read the dropship orders
+    last_failed: bool                          # the newest receipt sync did not complete
+    link: LinkInfo
+
 @router.get("/nem-delayed", response_model=NemPage)
 def nem_delayed(request: Request, response: Response, page: int = Query(1, ge=1, le=MAX_PAGE),
                 page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
@@ -110,7 +142,6 @@ def nem_delayed(request: Request, response: Response, page: int = Query(1, ge=1,
                    page_size=page_size, pages=page_count(total, page_size), as_of=rc._iso(found.as_of), truncated=found.truncated,
                    link=link_info(base))
 
-
 @router.get("/gr-pending", response_model=GrPage)
 def gr_pending(request: Request, response: Response, page: int = Query(1, ge=1, le=MAX_PAGE),
                page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
@@ -128,7 +159,6 @@ def gr_pending(request: Request, response: Response, page: int = Query(1, ge=1, 
                   page=page, page_size=page_size, pages=page_count(found.total, page_size), as_of=rc._iso(found.as_of), truncated=found.truncated,
                   link=link_info(base))
 
-
 @router.get("/backorders", response_model=BackorderPage)
 def backorders_pending(request: Request, response: Response, page: int = Query(1, ge=1, le=MAX_PAGE),
                        page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
@@ -144,3 +174,21 @@ def backorders_pending(request: Request, response: Response, page: int = Query(1
     return BackorderPage(title="PO Receipt - Backorders", min_hours=int(backorders.MIN_AGE.total_seconds() // 3600), items=items, total=found.total,
                          page=page, page_size=page_size, pages=page_count(found.total, page_size), as_of=rc._iso(found.as_of),
                          truncated=found.truncated, synced=found.synced, link=link_info(base))
+
+@router.get("/dropship-delayed", response_model=DropshipListPage)
+def dropship_delayed(request: Request, response: Response, page: int = Query(1, ge=1, le=MAX_PAGE),
+                     page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+                     principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session),
+                     now: datetime = Depends(get_now), cache: ReceiptListCache = Depends(dropship.get_dropship_cache),
+                     company: Company | None = Query(None)) -> DropshipListPage:
+    response.headers.update(NO_STORE)
+    found = dropship.listing(cache, session, principal.scope, now, page, page_size, company)
+    base = link_base(request)
+    items = [DropshipItem(id=o.id, number=o.number, company=dropship.COMPANY, purchase_order=to_ref(o.purchase), sales_order=to_ref(o.sale),
+                          supplier=to_ref(o.supplier), products=found.products[o.id][:MAX_PRODUCTS_SHOWN], product_count=len(found.products[o.id]),
+                          scheduled_date=rc._iso(o.scheduled), overdue_seconds=int(dropship.overdue_by(o, now).total_seconds()), state=o.state,
+                          state_label=rc.STATE_LABELS.get(o.state, "Other"), record_url=build_receipt_url(base, o.id)) for o in found.items]
+    return DropshipListPage(title="NEI Dropship - Delayed Orders", min_hours=int(dropship.MIN_OVERDUE.total_seconds() // 3600), items=items,
+                            total=found.total, oldest_seconds=found.oldest_seconds, undated=found.undated, page=page, page_size=page_size,
+                            pages=page_count(found.total, page_size), as_of=rc._iso(found.as_of), truncated=found.truncated, synced=found.synced,
+                            last_failed=found.last_failed, link=link_info(base))

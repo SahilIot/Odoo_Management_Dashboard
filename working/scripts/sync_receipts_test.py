@@ -41,7 +41,7 @@ from app.config import ConfigError  # noqa: E402
 from app.db.session import make_engine, make_session_factory  # noqa: E402
 from app.models.sync import SyncRun
 from app.models.tracking import PickingReadyTracking  # noqa: E402
-from app.purchases import nem_delays  # noqa: E402
+from app.purchases import dropship, nem_delays  # noqa: E402
 from app.sync import reconcile
 from app.sync.approved_fields import (  # noqa: E402
     QUALITY_MODELS,
@@ -58,7 +58,8 @@ DEFAULT_PAGE_SIZE = 50                     # with the backorder link, some repli
 MAX_PAGES, MAX_RECORDS = 6000, 300_000     # 6000 pages of 50 reach the record limit
 
 RECONCILE_SWITCH = "SYNC_RECONCILIATION"
-MODEL_SETS = {"receipts": RECEIPT_MODELS, "quality": QUALITY_MODELS}
+MODEL_SETS = {"receipts": RECEIPT_MODELS, "products": ("stock.move",), "quality": QUALITY_MODELS}
+PAGE_SIZES = {"products": 100}              # product lines are short, so 100 of them fit in one reply
 
 
 def plan_lines(page_size: int, models=RECEIPT_MODELS) -> list[str]:
@@ -106,9 +107,15 @@ def summarise_local(sf, out) -> None:
             reconcile.not_removed("stock.picking", PickingReadyTracking.picking_id))) or 0
         now = datetime.now(timezone.utc)
         split = {company: incoming_qc.listing(session, scope, now, 1, 1, company) for company in ("NEM", "NEI")}
+        dropships = dropship.load(session, scope)
     print(f"Incoming QC (NEM and NEI) tracked receipts: {tracked}; Ready now: {ready}", file=out)
     for company, page in split.items():
         print(f"  {company}: verified Ready for more than 48 hours: {page.total}; Historically Unverified: {page.unverified_total}", file=out)
+    if dropships.synced:
+        late = sum(1 for o in dropships.receipts if o.scheduled is not None and dropship.overdue_by(o, now) >= dropship.MIN_OVERDUE)
+        print(f"NEI Dropship orders, open: {len(dropships.receipts)}; 24 hours or more past the Scheduled Date: {late}", file=out)
+    else:
+        print("NEI Dropship orders: not read yet; a complete receipt sync is needed", file=out)
 
 def summarise_history(results, out) -> None:
     for _, result in results:
@@ -196,14 +203,16 @@ def _run(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, transport_fac
     parser = argparse.ArgumentParser(description="Manual TEST-only goods-receipt synchronisation (dry run by default).")
     parser.add_argument("--execute", action="store_true", help="really contact the Odoo TEST server (default: dry run)")
     parser.add_argument("--models", choices=sorted(MODEL_SETS), default="receipts",
-                        help="receipts (default): stock.picking and stock.move; quality: quality.alert.stage and quality.alert (Incoming QC NEM stage aging)")
+                        help="receipts (default): stock.picking and stock.move; products: stock.move only, to finish or repeat the product lines; quality: quality.alert.stage and quality.alert (Incoming QC NEM stage aging)")
     parser.add_argument("--apply", type=int, metavar="REPORT", help="remove the archived and out-of-scope records listed in this report")
     parser.add_argument("--unknown-ids", help="with --apply: also remove these unknown record ids, confirmed one by one, e.g. 12,15")
-    parser.add_argument("--page-size", type=int, default=DEFAULT_PAGE_SIZE, help=f"rows per request, 1-{MAX_SCRIPT_PAGE_SIZE}")
+    parser.add_argument("--page-size", type=int, help=f"rows per request, 1-{MAX_SCRIPT_PAGE_SIZE} (default {DEFAULT_PAGE_SIZE}; products {PAGE_SIZES['products']})")
     try:
         args = parser.parse_args(argv)
     except SystemExit:
         return EXIT_USAGE
+    if args.page_size is None:
+        args.page_size = PAGE_SIZES.get(args.models, DEFAULT_PAGE_SIZE)
     if not 1 <= args.page_size <= MAX_SCRIPT_PAGE_SIZE:
         print(f"--page-size must be between 1 and {MAX_SCRIPT_PAGE_SIZE}.", file=err)
         return EXIT_USAGE

@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from desktop.ui.components import Dropdown, IconTile, SearchField
-from desktop.ui.table_section import ANY, COMPANY_OPTIONS, SERVICE_ORDER, TableSection, View
+from desktop.ui.table_section import ANY, SERVICE_ORDER, TableSection, View
 from desktop.ui.responsive import CONTENT_MAX_WIDTH, PAGE_PADDING
 from desktop.ui.shell import ElidedLabel
 from desktop.ui.widgets import StatusChip, Themed
@@ -26,7 +26,10 @@ class FilterBar(QWidget, Themed):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
         # first in the bar, on every list: each page has its own bar, so each section keeps its own choice
-        self.company = self._dropdown(("Company", tuple((k, f"Company: {label}") for k, label in COMPANY_OPTIONS)))
+        self.company = self._dropdown(("Company", tuple((k, f"Company: {label}") for k, label in section.COMPANIES)))
+        if len(section.COMPANIES) == 1:                         # one company: the selector only names it
+            self.company.setEnabled(False)
+            self.company.setMinimumWidth(158)
         row.addWidget(self.company, 0)
         self.group = self._dropdown(section.GROUP_FILTER)
         if self.group is not None:

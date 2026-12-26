@@ -10,13 +10,14 @@ RECEIPT_MODELS: tuple[str, ...] = ("stock.picking", "stock.move")
 RECEIPT_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {
     "stock.picking": ("id", "name", "state", "delayed_count", "scheduled_date", "date_done", "create_date", "origin",
                       "picking_type_id", "picking_type_code", "partner_id", "location_id", "location_dest_id", "user_id",
-                      "purchase_id", "backorder_id", "write_date"),
+                      "purchase_id", "sale_id", "backorder_id", "write_date"),
     "stock.move": ("id", "picking_id", "product_id", "product_uom", "product_uom_qty", "quantity", "purchase_line_id"),
 }
 # Relational receipt fields: id and display name only (the relation each one must point at is checked against the live fields).
 RECEIPT_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {
     "stock.picking": {"picking_type_id": "stock.picking.type", "partner_id": "res.partner", "location_id": "stock.location", "location_dest_id": "stock.location",
-                      "user_id": "res.users", "purchase_id": "purchase.order", "backorder_id": "stock.picking"},
+                      "user_id": "res.users", "purchase_id": "purchase.order", "sale_id": "sale.order",
+                      "backorder_id": "stock.picking"},
     "stock.move": {"picking_id": "stock.picking", "product_id": "product.product", "product_uom": "uom.uom",
                    "purchase_line_id": "purchase.order.line"},
 }
@@ -26,14 +27,17 @@ TRACKED_OPERATION_COMPANIES = {TRACKED_OPERATION_TYPE: "NEM", "Incoming QC NEI":
 NEI_OPERATION_TYPE = "Incoming QC NEI"
 GR_OPERATION_TYPE = "PO RETURNS (GR) NEM"
 NEI_GR_OPERATION_TYPE = "PO RETURNS (GR) NEI"
+NEI_DROPSHIP_TYPE = "Dropship NEI"          # supplier to customer; its type code is "dropship", so the incoming filter does not include it
 GR_OPERATION_COMPANIES = {GR_OPERATION_TYPE: "NEM", NEI_GR_OPERATION_TYPE: "NEI"}
 RECEIPT_DOMAIN_FILTERS: dict[str, list] = {
-    "stock.picking": ["|", "|", "|", "|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
+    "stock.picking": ["|", "|", "|", "|", "|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
                       ["picking_type_id.name", "=", NEI_OPERATION_TYPE],
-                      ["picking_type_id.name", "=", GR_OPERATION_TYPE], ["picking_type_id.name", "=", NEI_GR_OPERATION_TYPE]],
-    "stock.move": ["|", "|", ["picking_id.picking_type_code", "=", "incoming"],
+                      ["picking_type_id.name", "=", GR_OPERATION_TYPE], ["picking_type_id.name", "=", NEI_GR_OPERATION_TYPE],
+                      ["picking_type_id.name", "=", NEI_DROPSHIP_TYPE]],
+    "stock.move": ["|", "|", "|", ["picking_id.picking_type_code", "=", "incoming"],
                    ["picking_id.picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
-                   ["picking_id.picking_type_id.name", "=", NEI_OPERATION_TYPE]],
+                   ["picking_id.picking_type_id.name", "=", NEI_OPERATION_TYPE],
+                   ["picking_id.picking_type_id.name", "=", NEI_DROPSHIP_TYPE]],
 }
 QUALITY_MODELS: tuple[str, ...] = ("quality.alert.stage", "quality.alert")
 QUALITY_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {

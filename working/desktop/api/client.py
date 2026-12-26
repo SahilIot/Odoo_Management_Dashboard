@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 import httpx
-from desktop.api import aging_models, backorder_models, gr_models, incoming_models, models, nem_models
+from desktop.api import aging_models, backorder_models, dropship_models, gr_models, incoming_models, models, nem_models
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
 from desktop.config import DEFAULT_BACKEND_URL, is_loopback_host, validate_backend_url
@@ -17,7 +17,6 @@ RECEIPT_MAX_PAGE_SIZE = 100
 def make_http_client() -> httpx.Client:
     return httpx.Client(timeout=httpx.Timeout(READ_TIMEOUT, connect=CONNECT_TIMEOUT), follow_redirects=False,
                         trust_env=False, headers={"Accept": "application/json", "User-Agent": "odoo-dashboard-desktop/0.1"})
-
 class ApiClient:
     def __init__(self, base_url: str = DEFAULT_BACKEND_URL, *, http_client: httpx.Client | None = None):
         self._base_url = validate_backend_url(base_url)          # raises BackendUrlError
@@ -135,7 +134,7 @@ class ApiClient:
     def list_departments(self) -> list[models.DepartmentRow]:
         return models.parse_list(self._request("GET", "/admin/departments"), models.parse_department_row)
 
-    #  the five lists (read-only)
+    #  the six lists (read-only)
     @staticmethod
     def _list_params(page: int, page_size: int, company: str | None) -> dict:
         if company is None:                                   # both companies
@@ -155,6 +154,12 @@ class ApiClient:
             raise RejectedRequest()
         params = self._list_params(page, page_size, company)
         return backorder_models.parse_backorder_page(self._request("GET", "/purchases/receipts/backorders", params=params))
+
+    def list_dropship_delayed(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> dropship_models.DropshipPage:
+        if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
+            raise RejectedRequest()
+        params = self._list_params(page, page_size, company)
+        return dropship_models.parse_dropship_page(self._request("GET", "/purchases/receipts/dropship-delayed", params=params))
 
     def list_gr_pending(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> gr_models.GrPage:
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
