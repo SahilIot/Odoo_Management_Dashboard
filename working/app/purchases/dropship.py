@@ -3,17 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from fastapi import Request
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.auth.roles import Department
 from app.auth.scope import DepartmentScope
-from app.models.sync import SOURCE_TEST, STATUS_RUNNING, STATUS_SUCCESS, OdooRecord, SyncRun
+from app.models.sync import STATUS_SUCCESS, OdooRecord
 from app.purchases import rules
 from app.purchases.backorders import CLOSED_STATES, links_synced
 from app.purchases.incoming_qc import _products
 from app.purchases.list_cache import ReceiptList, ReceiptListCache, app_cache
 from app.purchases.receipts import _text
-from app.sync import receipt_cache
+from app.sync import receipt_cache, status
 from app.sync.approved_fields import NEI_DROPSHIP_TYPE
 
 COMPANY = "NEI"                            # the operation type belongs to this company; NEM has a separate type, which is not read
@@ -68,9 +67,8 @@ def overdue_by(o: Dropship, now: datetime) -> timedelta:
 def last_sync_failed(session: Session, scope: DepartmentScope) -> bool:
     if not scope.allows(Department.PURCHASE):
         return False
-    status = session.scalar(select(SyncRun.status).where(SyncRun.source_environment == SOURCE_TEST, SyncRun.model == receipt_cache.PICKING,
-                                                         SyncRun.status != STATUS_RUNNING).order_by(SyncRun.id.desc()).limit(1))
-    return status is not None and status != STATUS_SUCCESS
+    run = status.newest(session, receipt_cache.PICKING)                      # without the one-time read of the NEM material returns
+    return run is not None and run.status != STATUS_SUCCESS
 
 def load(session: Session, scope: DepartmentScope) -> DropshipList:
     # The database drops rows that can never be listed; ``to_dropship`` still decides.

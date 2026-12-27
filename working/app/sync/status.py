@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.models.sync import (MODE_FULL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL, STATUS_RUNNING, STATUS_SUCCESS, SyncLease, SyncRun, SyncState)
 from app.sync.autosync_settings import AutoSyncSettings
 from app.sync.lease import db_now
-from app.sync.service import AUTOMATIC, KIND, KIND_OPEN_RECEIPTS, ORIGIN, SCOPE
+from app.sync.service import AUTOMATIC, BACKFILL, FULL_READ_OFF, KIND, KIND_BACKFILL, KIND_OPEN_RECEIPTS, ORIGIN, SCOPE, backfill_of
 
 RECEIPTS, QUALITY = "receipts", "quality"
 AREAS: dict[str, tuple[str, ...]] = {RECEIPTS: ("stock.picking", "stock.move"), QUALITY: ("quality.alert.stage", "quality.alert")}
@@ -34,8 +34,14 @@ def _kind():
 def _covers_model():                                   # every run except the hourly recheck of known receipts
     return or_(_kind().is_(None), _kind() != KIND_OPEN_RECEIPTS)
 
-def _of(model: str):
+def _regular():                                        # the one-time read of an added type never delays, blocks or colours the other syncs
+    return or_(_kind().is_(None), _kind() != KIND_BACKFILL)
+
+def _all_of(model: str):
     return SyncRun.source_environment == SOURCE_TEST, SyncRun.model == model
+
+def _of(model: str):
+    return *_all_of(model), _regular()
 
 def last_covered(session: Session, model: str) -> datetime | None:
     return session.scalar(select(SyncRun.started_at).where(*_of(model), SyncRun.status == STATUS_SUCCESS, _covers_model())
@@ -50,6 +56,10 @@ def last_recheck(session: Session, model: str) -> datetime | None:
     return session.scalar(select(SyncRun.started_at).where(*_of(model), SyncRun.status == STATUS_SUCCESS, _kind() == KIND_OPEN_RECEIPTS)
                           .order_by(SyncRun.id.desc()).limit(1))
 
+def backfilled(session: Session, model: str) -> bool:
+    return session.scalar(select(SyncRun.id).where(*_all_of(model), SyncRun.status == STATUS_SUCCESS, SyncRun.reconcile_report[BACKFILL].as_string() == backfill_of(model))
+                          .order_by(SyncRun.id.desc()).limit(1)) is not None
+
 def newest(session: Session, model: str) -> SyncRun | None:
     return session.scalar(select(SyncRun).where(*_of(model), SyncRun.status != STATUS_RUNNING).order_by(SyncRun.id.desc()).limit(1))
 
@@ -57,10 +67,11 @@ def last_start(session: Session) -> datetime | None:
     return session.scalar(select(func.max(SyncRun.started_at)).where(SyncRun.source_environment == SOURCE_TEST, SyncRun.model.in_(MODELS)))
 
 def _failures(session: Session, *models: str) -> tuple[int, SyncRun | None]:
-    of = SyncRun.source_environment == SOURCE_TEST, SyncRun.model.in_(models)
+    of = SyncRun.source_environment == SOURCE_TEST, SyncRun.model.in_(models), _regular()
+    ignored = (STOPPED, "stale_run", *((FULL_READ_OFF,) if len(models) > 1 else ()))      # a list that waits for its full read delays only itself
     good = session.scalar(select(func.max(SyncRun.id)).where(*of, SyncRun.status == STATUS_SUCCESS)) or 0
     bad = list(session.scalars(select(SyncRun).where(*of, SyncRun.id > good, SyncRun.status.in_((STATUS_FAILED, STATUS_PARTIAL)),
-                                                     or_(SyncRun.error_code.is_(None), SyncRun.error_code.not_in((STOPPED, "stale_run"))))
+                                                     or_(SyncRun.error_code.is_(None), SyncRun.error_code.not_in(ignored)))
                                .order_by(SyncRun.id.desc()).limit(20)))
     return len(bad), (bad[0] if bad else None)
 
@@ -80,8 +91,8 @@ def retry_at(session: Session, model: str) -> datetime | None:
     return max(times, default=None)
 
 
-def retry_long_job_at(session: Session, model: str, *, full: bool) -> datetime | None:
-    mine = (*_of(model), SyncRun.mode == MODE_FULL) if full else (*_of(model), _kind() == KIND_OPEN_RECEIPTS)
+def retry_long_job_at(session: Session, model: str, *, full: bool, kind: str = KIND_OPEN_RECEIPTS) -> datetime | None:
+    mine = (*_of(model), SyncRun.mode == MODE_FULL) if full else (*_all_of(model), _kind() == kind)
     good = session.scalar(select(func.max(SyncRun.id)).where(*mine, SyncRun.status == STATUS_SUCCESS)) or 0
     ends = list(session.scalars(select(func.coalesce(SyncRun.finished_at, SyncRun.started_at)).where(
         *mine, SyncRun.id > good, SyncRun.status.in_((STATUS_FAILED, STATUS_PARTIAL)),
@@ -116,7 +127,7 @@ def _live_run(session: Session) -> SyncRun | None:
 def _version(session: Session, models: tuple[str, ...]) -> int:
     out = 0
     for model in models:
-        done = (*_of(model), SyncRun.status != STATUS_RUNNING)
+        done = (*_all_of(model), SyncRun.status != STATUS_RUNNING)
         changed = session.scalar(select(func.max(SyncRun.id)).where(*done, (SyncRun.records_inserted + SyncRun.records_updated) > 0)) or 0
         bad = session.scalar(select(func.max(SyncRun.id)).where(*done, SyncRun.status != STATUS_SUCCESS)) or 0
         # the first success after a failure completes what the failed run had already stored

@@ -29,13 +29,28 @@ GR_OPERATION_TYPE = "PO RETURNS (GR) NEM"
 NEI_GR_OPERATION_TYPE = "PO RETURNS (GR) NEI"
 NEI_DROPSHIP_TYPE = "Dropship NEI"          # supplier to customer; its type code is "dropship", so the incoming filter does not include it
 GR_OPERATION_COMPANIES = {GR_OPERATION_TYPE: "NEM", NEI_GR_OPERATION_TYPE: "NEI"}
+# Material Return to Store. NEI's type has the code "incoming" and is read anyway; NEM's has the code "internal", so the filter names that one type and
+# its company. Types are identified by name, never by id: another database can use other ids.
+NEI_MATERIAL_RETURN_TYPE, NEM_MATERIAL_RETURN_TYPE = "Material Return to Store NEI", "Material Return to Store NEM"
+NEM_COMPANY = "NEW ERA MACHINES PVT. LTD."
+NEM_MATERIAL_RETURN_NAME = f"NEW ERA MACHINES PRIVATE LIMITED: {NEM_MATERIAL_RETURN_TYPE}"      # the full name, as Odoo shows it on a transfer
+MATERIAL_RETURN_COMPANIES = {f"NEW ERA INDUSTRIES: {NEI_MATERIAL_RETURN_TYPE}": "NEI", NEM_MATERIAL_RETURN_NAME: "NEM"}
 # Open receipts of exactly these types are shown on the dashboard, so exactly these are re-read by the hourly recheck.
-OPEN_RECEIPT_TYPES: tuple[str, ...] = ("PO Receipts NEM", "PO Receipts NEI", *TRACKED_OPERATION_COMPANIES, *GR_OPERATION_COMPANIES, NEI_DROPSHIP_TYPE)
+OPEN_RECEIPT_TYPES: tuple[str, ...] = ("PO Receipts NEM", "PO Receipts NEI", *TRACKED_OPERATION_COMPANIES, *GR_OPERATION_COMPANIES, NEI_DROPSHIP_TYPE,
+                                      NEI_MATERIAL_RETURN_TYPE, NEM_MATERIAL_RETURN_TYPE)
+# The receipts that are read completely every day. A full read is repeated early only when THIS filter changes (see ``scope_of``).
+RECEIPT_BASE_FILTER: list = ["|", "|", "|", "|", "|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
+                             ["picking_type_id.name", "=", NEI_OPERATION_TYPE],
+                             ["picking_type_id.name", "=", GR_OPERATION_TYPE], ["picking_type_id.name", "=", NEI_GR_OPERATION_TYPE],
+                             ["picking_type_id.name", "=", NEI_DROPSHIP_TYPE]]
+# One operation type that was added later: its old orders are read once by a small read of their own, which sends only these conditions and an id.
+BACKFILL_FILTERS: dict[str, list] = {
+    "stock.picking": [["picking_type_id.name", "=", NEM_MATERIAL_RETURN_TYPE], ["company_id.name", "=", NEM_COMPANY]]}
+# What every record of that read must say about itself. The company is asked for only to compare it here; it is not stored.
+BACKFILL_RECORDS: dict[str, dict[str, str]] = {"stock.picking": {"picking_type_id": NEM_MATERIAL_RETURN_NAME, "company_id": NEM_COMPANY}}
+BACKFILL_CHECK_FIELDS: dict[str, dict[str, str]] = {"stock.picking": {"company_id": "res.company"}}
 RECEIPT_DOMAIN_FILTERS: dict[str, list] = {
-    "stock.picking": ["|", "|", "|", "|", "|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
-                      ["picking_type_id.name", "=", NEI_OPERATION_TYPE],
-                      ["picking_type_id.name", "=", GR_OPERATION_TYPE], ["picking_type_id.name", "=", NEI_GR_OPERATION_TYPE],
-                      ["picking_type_id.name", "=", NEI_DROPSHIP_TYPE]],
+    "stock.picking": ["|", *RECEIPT_BASE_FILTER, "&", *BACKFILL_FILTERS["stock.picking"]],
     "stock.move": ["|", "|", "|", ["picking_id.picking_type_code", "=", "incoming"],
                    ["picking_id.picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
                    ["picking_id.picking_type_id.name", "=", NEI_OPERATION_TYPE],
@@ -63,6 +78,7 @@ RECONCILE_MODELS: tuple[str, ...] = ("stock.picking", "stock.move", "quality.ale
 SYNC_MODELS: tuple[str, ...] = ALLOWED_MODELS + RECEIPT_MODELS + ("quality.alert.stage",)
 SYNC_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {**APPROVED_FIELDS, **RECEIPT_APPROVED_FIELDS, **QUALITY_APPROVED_FIELDS}
 SYNC_DOMAIN_FILTERS: dict[str, list] = {**RECEIPT_DOMAIN_FILTERS, **QUALITY_DOMAIN_FILTERS}
+SCOPE_FILTERS: dict[str, list] = {**SYNC_DOMAIN_FILTERS, "stock.picking": RECEIPT_BASE_FILTER}
 ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {"purchase.order": {"partner_id": "res.partner", "user_id": "res.users", "currency_id": "res.currency"},}
 SYNC_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {**ID_AND_NAME_ONLY, **RECEIPT_ID_AND_NAME_ONLY, **QUALITY_ID_AND_NAME_ONLY}
 MAX_DISPLAY_NAME_LENGTH = 512

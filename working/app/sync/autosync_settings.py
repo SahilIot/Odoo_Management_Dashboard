@@ -42,6 +42,7 @@ class AutoSyncSettings:
     idle_seconds: int = 120
     initial_delay_seconds: int = 0
     batch_size: int = 50
+    daily_check: bool = True               # false only through the launcher option --no-daily-check; no variable can set it
 
     @property
     def ready(self) -> bool:

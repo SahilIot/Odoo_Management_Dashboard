@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from typing import Any, Protocol
 
-from app.sync.approved_fields import (FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, JSON_FIELDS, SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS,
+from app.sync.approved_fields import (BACKFILL_CHECK_FIELDS, BACKFILL_FILTERS, BACKFILL_RECORDS, FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, JSON_FIELDS, SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS,
                                       SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY as ID_AND_NAME_ONLY,
                                       RECONCILE_MODELS, SYNC_MODELS as ALLOWED_MODELS, TECHNICAL_FIELDS, restrict_json_value, restrict_relation_value)
 from app.sync.approved_fields import FIELD_NAME_LENGTH_LIMITS, MAX_DISPLAY_NAME_LENGTH
@@ -146,6 +146,35 @@ class OdooReadOnlyProvider:
             raise ProviderError("bad_response", "Unexpected record response.")
         return [restrict_relations(model, r) for r in rows]
 
+    def fetch_backfill(self, model: str, fields: tuple[str, ...], *, after_id: int, limit: int) -> Page:
+        """One page of the single operation type in ``BACKFILL_FILTERS``. Every record must name exactly that type and its company, or nothing is used."""
+        own = BACKFILL_FILTERS.get(model)
+        if own is None or not _plain_int(after_id, 0) or not _plain_int(limit, 1) or limit > MAX_PAGE_SIZE:
+            raise _bad_request()
+        enforce_approved_list(model, fields)
+        domain = [*(list(c) for c in own), ["id", ">", after_id]]
+        rows = self._call(model, "search_read", [domain], {"fields": list(dict.fromkeys([*fields, "id", *BACKFILL_CHECK_FIELDS[model]])), "limit": limit + 1, "order": ORDER_FULL})
+        if not isinstance(rows, list) or any(not isinstance(r, dict) or not _plain_int(r.get("id"), after_id + 1) for r in rows):
+            raise ProviderError("bad_response", "Unexpected record response.")
+        for name, expected in BACKFILL_RECORDS[model].items():
+            if any(_name_of(r.get(name)) != expected for r in rows):
+                raise ProviderError("bad_response", f"A record with another or no '{name}' was returned.")
+        found = [restrict_relations(model, {k: v for k, v in r.items() if k not in BACKFILL_CHECK_FIELDS[model]}) for r in rows[:limit]]
+        return Page(records=found, has_more=len(rows) > limit)
+
+def _name_of(value: Any) -> str | None:
+    try:
+        pair = restrict_relation_value(value)
+    except ValueError:
+        return None
+    return pair[1] if pair else None
+
+def validate_backfill_fields(model: str, catalog: dict[str, FieldInfo]) -> None:
+    for name, relation in BACKFILL_CHECK_FIELDS[model].items():
+        info = catalog.get(name)
+        if info is None or info.type != "many2one" or info.relation != relation:
+            raise ProviderError("forbidden_field", f"Field '{name}' on {model} is not the expected relation.")
+
 def lookup_shape(model: str, ids: list[int], *, scoped: bool, include_inactive: bool) -> tuple[list, list[str]]:
     domain = [list(t) if isinstance(t, list) else t for t in RECEIPT_DOMAIN_FILTERS.get(model, [])] if scoped else []
     domain.append(["id", "in", list(ids)])
@@ -198,13 +227,22 @@ def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
     fields, limit, order = kwargs["fields"], kwargs["limit"], kwargs["order"]
     if not isinstance(fields, list) or not fields or len(set(fields)) != len(fields):
         raise _bad_request()
-    enforce_approved_list(model, tuple(fields))
+    domain, own = args[0], BACKFILL_FILTERS.get(model)
+    small = own is not None and isinstance(domain, list) and len(domain) == len(own) + 1 and domain[:-1] == own      # one operation type after an id
+    checks = BACKFILL_CHECK_FIELDS[model] if small else {}
+    if not all(name in fields for name in checks):
+        raise _bad_request()
+    enforce_approved_list(model, tuple(f for f in fields if f not in checks))
     if not _plain_int(limit, 1) or limit > MAX_PAGE_SIZE + 1:
         raise _bad_request()
     if not isinstance(order, str) or order not in ALLOWED_ORDERS:
         raise _bad_request()
     fixed = RECEIPT_DOMAIN_FILTERS.get(model, [])
-    domain = args[0]
+    if small:
+        last = domain[-1]
+        if not isinstance(last, list) or len(last) != 3 or last[:2] != ["id", ">"] or not _plain_int(last[2], 0):
+            raise _bad_request()
+        return
     if not isinstance(domain, list) or domain[:len(fixed)] != fixed:               # the model's fixed filter must lead, exactly
         raise _bad_request()
     if not _valid_domain(domain[len(fixed):], model):

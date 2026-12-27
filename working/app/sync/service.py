@@ -17,16 +17,20 @@ from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FA
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
 from app.sync import alert_coverage, alert_tracking, lease, ready_history, ready_tracking
 from app.sync import reconcile as reconciliation
-from app.sync.approved_fields import (RECONCILE_MODELS, SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_DOMAIN_FILTERS, SYNC_ID_AND_NAME_ONLY,
+from app.sync.approved_fields import (BACKFILL_FILTERS, RECONCILE_MODELS, SCOPE_FILTERS, SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY,
                                       SYNC_MODELS as ALLOWED_MODELS)
 from app.sync.lease import LeaseLost
 from app.sync.reconcile import Approval
-from app.sync.odoo_provider import valid_odoo_datetime, validate_approved_fields
+from app.sync.odoo_provider import valid_odoo_datetime, validate_approved_fields, validate_backfill_fields
 from app.sync.provider import ProviderError, RecordProvider
 
 ODOO_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 KIND, KIND_OPEN_RECEIPTS = "kind", "open_receipts"      # label of an hourly recheck, kept in the run's report
+KIND_BACKFILL = "backfill"                             # label of the one-time read of one added operation type
+BACKFILL = "backfilled"                                # which added type a run has read completely: that read itself, or any full read after it
+MAX_BACKFILL_RECORDS = 5_000                           # far more than the type holds; a larger answer means the filter is not what was approved
+FULL_READ_OFF = "full_read_off"                        # error of a list that needs a full read during a start with --no-daily-check
 ORIGIN, AUTOMATIC = "origin", "automatic"              # label of the runs the scheduler started; manual runs have none
 SCOPE = "scope"                                        # which filter and fields a full pass covered, kept in the run's report
 
@@ -37,7 +41,10 @@ class SyncNotDue(SyncRefused):
     """Another worker or a manual run already did this job; found while holding the lease row, so nothing was started."""
 
 def scope_of(model: str, fields: tuple[str, ...]) -> str:
-    return hashlib.sha256(json.dumps([SYNC_DOMAIN_FILTERS.get(model, []), list(fields)]).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps([SCOPE_FILTERS.get(model, []), list(fields)]).encode()).hexdigest()[:16]
+
+def backfill_of(model: str) -> str:
+    return hashlib.sha256(json.dumps(BACKFILL_FILTERS[model]).encode()).hexdigest()[:16]
 
 def shifted(odoo_time: str, by: timedelta) -> str:
     return (datetime.strptime(odoo_time, ODOO_DATE_FORMAT) + by).strftime(ODOO_DATE_FORMAT)
@@ -86,7 +93,7 @@ class SyncService:
                  clock: Callable[[], datetime] = _utcnow, page_size: int = 200, max_pages: int = 200,
                  max_records: int = 50_000, stale_after: timedelta = timedelta(hours=1),
                  overlap: timedelta = timedelta(minutes=10), history_provider: "ready_history.HistoryProvider | None" = None,
-                 origin: str | None = None):
+                 origin: str | None = None, full_reads: bool = True):
         if provider.source_environment != SOURCE_TEST:
             raise SyncRefused("Only the TEST source environment is supported. Production is refused.")
         self._sf, self._provider, self._clock = session_factory, provider, clock
@@ -94,6 +101,7 @@ class SyncService:
         self._page_size, self._max_pages, self._max_records = page_size, max_pages, max_records
         self._stale_after, self._overlap = stale_after, overlap
         self._history = history_provider
+        self._full_reads = full_reads                                  # false: this service never reads a whole list, whatever the reason
         self._label = {ORIGIN: origin} if origin is not None else {}
         self._tokens: dict[int, tuple[str, int]] = {}                  # run id -> (model, fencing token)
         self._unclean: set[int] = set()                                # runs whose pagination looked wrong
@@ -169,6 +177,8 @@ class SyncService:
             state = s.get(SyncState, (SOURCE_TEST, model))
             wm = state.watermark_write_date if state and valid_odoo_datetime(state.watermark_write_date) else None
         mode = MODE_INCREMENTAL if (wm and not force_full) else MODE_FULL
+        if mode == MODE_FULL and not self._full_reads:
+            raise SyncRefused("Full reads are switched off.")
         t0 = time.perf_counter()
         run_id = self._start_run(model, mode, due)
         safe_log.log_event("sync", 20, "sync_started", model=model, mode=mode, run_id=run_id)
@@ -181,6 +191,8 @@ class SyncService:
             validate_approved_fields(model, fields, catalog)
             self._store_catalog(run_id, model, catalog)
             if mode == MODE_INCREMENTAL and not (catalog.get("write_date") and catalog["write_date"].type == "datetime"):
+                if not self._full_reads:
+                    raise ProviderError(FULL_READ_OFF, "This list needs a full read, and full reads are switched off.")
                 mode, wm = MODE_FULL, None  # no reliable modification timestamp: fall back to a full pass
             status = self._run_pages(run_id, model, fields, mode, wm, counts, catalog)
             report = None
@@ -226,6 +238,37 @@ class SyncService:
         except Exception as exc:
             return self._stopped(run_id, model, MODE_INCREMENTAL, counts, exc, t0)
 
+    def backfill(self, model: str, *, due: Callable[[Session], bool] | None = None) -> SyncResult:
+        """Reads the one added operation type from the beginning. It moves no saved time and counts as no other kind of sync."""
+        t0 = time.perf_counter()
+        label = {KIND: KIND_BACKFILL}
+        run_id = self._start_run(model, MODE_INCREMENTAL, due, label)
+        safe_log.log_event("sync", 20, "sync_started", model=model, mode=MODE_INCREMENTAL, run_id=run_id)
+        counts = {"pages_fetched": 0, "records_seen": 0, "records_inserted": 0, "records_updated": 0}
+        try:
+            fields = tuple(self._approved.get(model, ()))
+            catalog = self._provider.discover_fields(model)
+            validate_approved_fields(model, fields, catalog)
+            validate_backfill_fields(model, catalog)
+            after_id, more = 0, True
+            while more:
+                if counts["records_seen"] >= MAX_BACKFILL_RECORDS:
+                    raise ProviderError("limit", "The operation type holds more records than this small read may take.")
+                page = self._provider.fetch_backfill(model, fields, after_id=after_id, limit=self._page_size)
+                counts["pages_fetched"] += 1
+                ids, more = [r["id"] for r in page.records], page.has_more
+                if any(a >= b for a, b in zip([after_id] + ids, ids)) or (more and not ids):
+                    raise ProviderError("bad_response", "The records did not arrive in order.")
+                if ids:
+                    self._store_page(run_id, model, fields, page.records, counts, only_changes=True)
+                    after_id = ids[-1]
+                else:
+                    self._heartbeat(run_id)
+            self._close_run(run_id, model, MODE_INCREMENTAL, STATUS_SUCCESS, counts, None, None, label={**label, BACKFILL: backfill_of(model)})
+            return self._finished(run_id, model, MODE_INCREMENTAL, STATUS_SUCCESS, counts, None, t0)
+        except Exception as exc:
+            return self._stopped(run_id, model, MODE_INCREMENTAL, counts, exc, t0)
+
     def _finished(self, run_id, model, mode, status, counts, history, t0) -> SyncResult:
         safe_log.log_event("sync", 20 if status == STATUS_SUCCESS else 30, "sync_finished", model=model, mode=mode,
                            run_id=run_id, status=status, pages=counts["pages_fetched"], seen=counts["records_seen"],
@@ -258,6 +301,8 @@ class SyncService:
                     s.flush()
                 run = s.get(SyncRun, run_id)
                 extra = {**self._label, **(label or {}), **({SCOPE: scope} if scope is not None and status == STATUS_SUCCESS else {})}
+                if SCOPE in extra and model in BACKFILL_FILTERS:                # a complete full read has read the added type as well
+                    extra[BACKFILL] = backfill_of(model)
                 if extra:
                     run.reconcile_report = {**(run.reconcile_report or {}), **extra}
                 # only after a COMPLETE successful pass: failed or partial runs never touch tracking. A pass updates only

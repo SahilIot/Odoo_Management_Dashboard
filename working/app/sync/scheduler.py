@@ -9,13 +9,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core import log as safe_log
 from app.models.sync import SOURCE_TEST, STATUS_SUCCESS, OdooRecord, SyncState
 from app.sync import activity, lease, status
-from app.sync.approved_fields import OPEN_RECEIPT_TYPES, RECONCILE_MODELS, SYNC_APPROVED_FIELDS
+from app.sync.approved_fields import BACKFILL_FILTERS, OPEN_RECEIPT_TYPES, RECONCILE_MODELS, SYNC_APPROVED_FIELDS
 from app.sync.autosync_settings import AutoSyncSettings
 from app.sync.lease import LeaseLost
 from app.sync.odoo_https import OdooHttpsHistoryReader, OdooHttpsReader, tls_context
-from app.sync.odoo_provider import OdooReadOnlyProvider
+from app.sync.odoo_provider import OdooReadOnlyProvider, valid_odoo_datetime
 from app.sync.provider import ProviderError
-from app.sync.service import AUTOMATIC, SyncRefused, SyncResult, SyncService, scope_of
+from app.sync.service import AUTOMATIC, KIND_BACKFILL, SyncRefused, SyncResult, SyncService, scope_of
 
 LEADER = "auto-sync"                       # the row in sync_leases that says which worker runs the automatic sync
 LEADER_TTL = timedelta(minutes=3)          # longer than one request may take; another worker takes over after this
@@ -26,7 +26,7 @@ FULL_AFTER_ARRIVAL = timedelta(minutes=10) # users get fresh data first, then th
 MAX_PAGES, MAX_RECORDS = 6000, 300_000
 PICKING = "stock.picking"
 CLOSED_STATES = ("done", "cancel")
-QUICK, RECHECK, FULL = "changes", "open_receipts", "full"
+QUICK, RECHECK, FULL, BACKFILL = "changes", "open_receipts", "full", "backfill"
 
 @dataclass(frozen=True)
 class Job:
@@ -64,7 +64,7 @@ def _long_job(session: Session, settings: AutoSyncSettings, now: datetime, activ
     checked = max(filter(None, (status.last_recheck(session, PICKING), status.last_full(session, PICKING)[0])), default=None)
     if (checked is None or now - checked >= settings.open_receipts_interval) and not waiting(PICKING, False):
         return Job(RECHECK, PICKING), (checked + settings.open_receipts_interval if checked is not None else arrived or now)
-    if arrived is None or now - arrived < FULL_AFTER_ARRIVAL:
+    if not settings.daily_check or arrived is None or now - arrived < FULL_AFTER_ARRIVAL:
         return None
     for model in status.MODELS:
         at, scope = status.last_full(session, model)
@@ -72,6 +72,13 @@ def _long_job(session: Session, settings: AutoSyncSettings, now: datetime, activ
         if (at is None or outdated or now - at >= settings.full_interval) and not waiting(model, True):
             since = arrived + FULL_AFTER_ARRIVAL
             return Job(FULL, model), (since if at is None or outdated else max(since, at + settings.full_interval))
+    return None
+
+def _backfill_job(session: Session, now: datetime) -> Job | None:
+    for model in BACKFILL_FILTERS:                                         # a few requests, once; after a failure it waits like the hourly recheck
+        if not status.backfilled(session, model):
+            wait = status.retry_long_job_at(session, model, full=False, kind=KIND_BACKFILL)
+            return Job(BACKFILL, model) if wait is None or now >= wait else None
     return None
 
 def _last_long_start(session: Session) -> datetime | None:
@@ -95,6 +102,8 @@ def next_job(session: Session, settings: AutoSyncSettings, now: datetime, active
         covered = status.last_covered(session, model)
         newest = status.newest(session, model)
         wanted = asked is not None and (newest is None or newest.started_at < asked) and (covered is None or covered < asked)
+        if not settings.daily_check and (state is None or covered is None or not valid_odoo_datetime(state.watermark_write_date)):
+            continue                                                        # it needs a full read: left alone until a start without --no-daily-check
         if state is None or state.watermark_write_date is None or covered is None:
             if wanted or not waiting(model):
                 return Job(FULL, model)                                     # never read completely: changes alone are not enough
@@ -108,6 +117,9 @@ def next_job(session: Session, settings: AutoSyncSettings, now: datetime, active
     quick = Job(QUICK, min(turns, key=lambda t: t[0])[1]) if turns else None      # the longest-waiting first, so a slow Odoo cannot shut a model out
     if quick is not None and requested:
         return quick
+    small = _backfill_job(session, now) if not waiting(PICKING) else None
+    if small is not None and (quick is None or min(covers, default=now) > (active.oldest_started_at or now)):       # the usual updates of this visit go first
+        return small
     found = _long_job(session, settings, now, active, waiting_long)
     if found is None:
         return quick
@@ -199,7 +211,8 @@ class AutoSync:
         reader, history = self._connection
         check = lambda: self._still_wanted(sessions, job)
         service = SyncService(sessions, _Watched(OdooReadOnlyProvider(reader), check), clock=self._clock, page_size=self.settings.batch_size,
-                              max_pages=MAX_PAGES, max_records=MAX_RECORDS, history_provider=_Watched(history, check), origin=AUTOMATIC)
+                              max_pages=MAX_PAGES, max_records=MAX_RECORDS, history_provider=_Watched(history, check), origin=AUTOMATIC,
+                              full_reads=self.settings.daily_check)
 
         def due(s: Session) -> bool:                                       # asked again while the lease row is locked
             again = next_job(s, self.settings, self._clock(), activity.current(s, self.settings.idle_timeout))
@@ -208,6 +221,8 @@ class AutoSync:
         try:
             if job.kind == RECHECK:
                 return service.recheck(job.model, ids, due=due)
+            if job.kind == BACKFILL:
+                return service.backfill(job.model, due=due)
             return service.sync_model(job.model, force_full=job.kind == FULL, reconcile=job.kind == FULL, due=due)
         except SyncRefused:                                                # a manual sync is running, or it has just done this job
             return None

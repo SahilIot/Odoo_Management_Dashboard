@@ -3,7 +3,8 @@ from __future__ import annotations
 import threading
 from typing import Any
 import httpx
-from desktop.api import aging_models, backorder_models, dropship_models, gr_models, incoming_models, models, nem_models, sync_models
+from desktop.api import (aging_models, backorder_models, dropship_models, gr_models, incoming_models, material_return_models, models, nem_models,
+                         sync_models)
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
 from desktop.config import DEFAULT_BACKEND_URL, is_loopback_host, validate_backend_url
@@ -167,6 +168,12 @@ class ApiClient:
             raise RejectedRequest()
         params = self._list_params(page, page_size, company)
         return dropship_models.parse_dropship_page(self._request("GET", "/purchases/receipts/dropship-delayed", params=params))
+
+    def list_material_returns(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> material_return_models.MaterialReturnPage:
+        if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
+            raise RejectedRequest()
+        params = self._list_params(page, page_size, company)
+        return material_return_models.parse_material_return_page(self._request("GET", "/purchases/receipts/material-returns", params=params))
 
     def list_gr_pending(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> gr_models.GrPage:
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:

@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import sys
+from dataclasses import replace
 from typing import Callable, Mapping, TextIO
 from urllib.parse import parse_qsl, urlsplit
 
@@ -19,7 +20,8 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 FORBIDDEN_PG_VARIABLES = ("PGPASSWORD", "PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGPASSFILE")
 ALLOWED_URL_OPTIONS = ("sslmode", "connect_timeout", "application_name")
 _OPTION_VALUE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
-USAGE = "usage: run_dev_server.py [--check-config | --check-odoo]"
+NO_DAILY_CHECK = "--no-daily-check"
+USAGE = f"usage: run_dev_server.py [--check-config | --check-odoo | {NO_DAILY_CHECK}]"
 
 class _Refused(Exception):
     pass
@@ -128,10 +130,10 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
     out = out if out is not None else sys.stdout
     err = err if err is not None else sys.stderr
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv not in ([], ["--check-config"], ["--check-odoo"]):
+    if argv not in ([], ["--check-config"], ["--check-odoo"], [NO_DAILY_CHECK]):
         print(USAGE, file=err)  # arguments are never echoed
         return EXIT_CONFIG
-    check_only = bool(argv)
+    check_only = bool(argv) and argv != [NO_DAILY_CHECK]
     env = dict(os.environ if environ is None else environ)
     try:
         for name in FORBIDDEN_PG_VARIABLES:
@@ -179,6 +181,9 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         return _check_odoo(_auto_sync(env, out, test_backend), out, err)
     print(summary, file=out)
     auto_sync = _auto_sync(env, out, test_backend)
+    if argv == [NO_DAILY_CHECK]:                   # kept in the memory of this process only
+        auto_sync = replace(auto_sync, daily_check=False)
+        print("Daily full check: OFF for this start only. No complete list is read automatically. The next start without this option checks again.", file=out)
     try:
         runner(settings) if runner is not None else _start(settings, auto_sync)
     except Exception as exc:

@@ -1,6 +1,7 @@
-# Purchase Receipt API router .-> DELAYED ORDERS, BACKORDERS PENDING 48+ HOURS and GR PENDING 3+ DAYS (NEM and NEI), DROPSHIP 24+ HOURS OVERDUE (NEI).
+# Purchase Receipt API router .-> DELAYED ORDERS, BACKORDERS PENDING 48+ HOURS and GR PENDING 3+ DAYS (NEM and NEI), DROPSHIP 24+ HOURS OVERDUE (NEI), MATERIAL RETURNS PENDING MORE THAN 24 HOURS (NEI and NEM).
 from __future__ import annotations
 from datetime import datetime, timedelta
+from typing import Literal
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -8,7 +9,7 @@ from app.api.common import (Company, DEFAULT_PAGE_SIZE, MAX_PAGE, MAX_PAGE_SIZE,
 from app.api.deps import get_now, get_session
 from app.api.purchase_access import require_purchase_access
 from app.auth.service import Principal
-from app.purchases import backorders, dropship, gr_aging, nem_delays
+from app.purchases import backorders, dropship, gr_aging, material_returns, nem_delays
 from app.purchases import receipts as rc
 from app.purchases.incoming_qc import MAX_PRODUCTS_SHOWN
 from app.purchases.list_cache import ReceiptListCache
@@ -123,6 +124,33 @@ class DropshipListPage(BaseModel):
     last_failed: bool                          # the newest receipt sync did not complete
     link: LinkInfo
 
+class MaterialReturnItem(BaseModel):
+    id: int
+    number: str | None
+    company: str
+    created: str
+    pending_seconds: int
+    state: str
+    state_label: str
+    record_url: str | None
+
+class MaterialReturnListPage(BaseModel):
+    title: str
+    min_hours: int                             # listed when pending for MORE than this many hours
+    items: list[MaterialReturnItem]
+    total: int
+    nei_total: int                             # both company totals are always given, whatever company is asked for
+    nem_total: int
+    unreadable: int                            # open orders without a readable creation date or status; they are not part of the list
+    page: int
+    page_size: int
+    pages: int
+    as_of: str | None
+    truncated: bool
+    nei_check: Literal["ok", "not_synced", "not_confirmed"]      # unless "ok", the count of that company may not be complete
+    nem_check: Literal["ok", "not_synced", "not_confirmed"]
+    link: LinkInfo
+
 @router.get("/nem-delayed", response_model=NemPage)
 def nem_delayed(request: Request, response: Response, page: int = Query(1, ge=1, le=MAX_PAGE),
                 page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
@@ -192,3 +220,21 @@ def dropship_delayed(request: Request, response: Response, page: int = Query(1, 
                             total=found.total, oldest_seconds=found.oldest_seconds, undated=found.undated, page=page, page_size=page_size,
                             pages=page_count(found.total, page_size), as_of=rc._iso(found.as_of), truncated=found.truncated, synced=found.synced,
                             last_failed=found.last_failed, link=link_info(base))
+
+@router.get("/material-returns", response_model=MaterialReturnListPage)
+def material_returns_pending(request: Request, response: Response, page: int = Query(1, ge=1, le=MAX_PAGE),
+                             page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+                             principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session),
+                             now: datetime = Depends(get_now), cache: ReceiptListCache = Depends(material_returns.get_material_return_cache),
+                             company: Company | None = Query(None)) -> MaterialReturnListPage:
+    response.headers.update(NO_STORE)
+    found = material_returns.listing(cache, session, principal.scope, now, page, page_size, company)
+    base = link_base(request)
+    items = [MaterialReturnItem(id=o.id, number=o.number, company=o.company, created=rc._iso(o.created),
+                                pending_seconds=int(material_returns.age_of(o, now).total_seconds()), state=o.state,
+                                state_label=rc.STATE_LABELS.get(o.state, o.state), record_url=build_receipt_url(base, o.id)) for o in found.items]
+    return MaterialReturnListPage(title="Material Return to Store - Pending More Than 24 Hours", min_hours=int(material_returns.MIN_AGE.total_seconds() // 3600),
+                                  items=items, total=found.total, nei_total=found.company_totals["NEI"], nem_total=found.company_totals["NEM"],
+                                  unreadable=found.unreadable, page=page, page_size=page_size, pages=page_count(found.total, page_size),
+                                  as_of=rc._iso(found.as_of), truncated=found.truncated, nei_check=found.checks["NEI"],
+                                  nem_check=found.checks["NEM"], link=link_info(base))

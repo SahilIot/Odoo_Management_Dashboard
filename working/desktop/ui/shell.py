@@ -18,7 +18,8 @@ from desktop.ui.widgets import SegmentedControl, Themed
 Tokens = Mapping[str, object]
 BRAND_NAME = "Odoo Management Dashboard"
 ICON_ROLE, COUNT_ROLE = Qt.UserRole + 1, Qt.UserRole + 2
-SECTION_ICONS = {"dashboard": "dashboard", "nem": "truck", "backorder": "follow_up", "ready": "inventory", "aging": "alert_shield", "gr": "receipt", "dropship": "purchase"}
+SECTION_ICONS = {"dashboard": "dashboard", "nem": "truck", "backorder": "follow_up", "ready": "inventory", "aging": "alert_shield", "gr": "receipt", "dropship": "purchase",
+                 "returns": "inventory"}
 THEME_OPTIONS = (("light", "Light"), ("dark", "Dark"))
 THEME_ICONS = {"light": "sun", "dark": "moon"}
 
