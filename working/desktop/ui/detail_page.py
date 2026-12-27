@@ -57,6 +57,7 @@ class FilterBar(QWidget, Themed):
         if self.order is not None:
             row.addWidget(self.order, 0)
         self._last = View()
+        self._preset: View | None = None                 # what another page asked for, until the reader changes it
         self._quiet = False
         self._restyle()
 
@@ -72,14 +73,29 @@ class FilterBar(QWidget, Themed):
                     self.order.key if self.order else SERVICE_ORDER, self.company.key, self.group.key if self.group else ANY)
 
     def reset(self) -> None:
+        self._set()
+        self.search.setFocus()
+
+    def preset(self, text: str = "", group: str = ANY) -> None:
+        """One record, or one of the section's lists, that another page points to; every other choice is cleared so that nothing hides it."""
+        self._set(text, group)
+        self._preset = self.view()
+
+    def drop_preset(self) -> None:                       # the whole list again, unless the reader has chosen something since
+        if self._preset is not None and self.view() == self._preset:
+            self._set()
+        self._preset = None
+
+    def _set(self, text: str = "", group: str = ANY) -> None:
         self._quiet = True
-        self.search.clear()
-        for box in (self.company, self.group, self.status, self.dates, self.order):
+        self.search.setText(text)
+        for box in (self.company, self.status, self.dates, self.order):
             if box is not None:
                 box.setCurrentIndex(0)
+        if self.group is not None:
+            self.group.setCurrentIndex(max(0, self.group.findData(group)))
         self._quiet = False
         self._emit()
-        self.search.setFocus()
 
     def _emit(self, *_args) -> None:
         view = self.view()

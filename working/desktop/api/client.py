@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 import httpx
-from desktop.api import (aging_models, backorder_models, dropship_models, gr_models, incoming_models, material_return_models, models, nem_models,
+from desktop.api import (aging_models, backorder_models, dropship_models, gr_models, incoming_models, material_return_models, models, nem_models, overview_models,
                          sync_models)
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
@@ -142,7 +142,11 @@ class ApiClient:
     def request_sync(self) -> tuple[str, sync_models.SyncStatus]:
         return sync_models.parse_refresh(self._request("POST", "/sync/refresh"))
 
-    #  the six lists (read-only)
+    #  the dashboard overview: the seven lists together (read-only)
+    def get_overview(self) -> overview_models.Overview:
+        return overview_models.parse_overview(self._request("GET", "/purchases/overview"))
+
+    #  the lists (read-only)
     @staticmethod
     def _list_params(page: int, page_size: int, company: str | None) -> dict:
         if company is None:                                   # both companies

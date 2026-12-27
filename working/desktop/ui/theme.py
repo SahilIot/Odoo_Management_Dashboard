@@ -205,6 +205,7 @@ QHeaderView::section { background: ${surface}; color: ${text_muted}; border: non
 QMenu { background: ${surface}; color: ${text}; border: ${border_width}px solid ${border_strong}; padding: ${space_1}px; }
 QMenu::item { padding: ${space_2}px ${space_4}px; border-radius: ${radius_sm}px; }
 QMenu::item:selected { background: ${selection_bg}; color: ${selection_fg}; }
+QMenu::item:disabled { background: transparent; color: ${text_muted}; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
 QScrollBar::handle:vertical { background: ${border_control}; border-radius: 5px; min-height: 36px; }
 QScrollBar::handle:vertical:hover { background: ${border_strong}; }

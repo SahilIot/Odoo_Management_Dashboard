@@ -108,9 +108,9 @@ class MainWindow(QMainWindow):
 
     def _on_sync_status(self, status: object, answer: str) -> None:
         self.sync_indicator.show_status(status, answer)
-        if status is not None:
-            for page in self._card_pages():
-                page.show_last_sync(status.last_success)
+        for page in self._card_pages():
+            page.show_sync(status)
+            if status is not None:
                 page.catch_up()
 
     def _on_areas_changed(self, areas: object) -> None:

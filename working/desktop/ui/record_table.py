@@ -12,8 +12,9 @@ from desktop.ui.icons import draw_icon
 from desktop.ui.widgets import Themed
 
 Tokens = Mapping[str, object]
-KIND_ROLE, STATE_ROLE, SUFFIX_ROLE, PROGRESS_ROLE = Qt.UserRole + 10, Qt.UserRole + 11, Qt.UserRole + 12, Qt.UserRole + 13
+KIND_ROLE, STATE_ROLE, SUFFIX_ROLE, PROGRESS_ROLE, NOTE_ROLE = (Qt.UserRole + i for i in range(10, 15))
 TEXT, REFERENCE, MUTED, BADGE, FIGURE, STAMP, LINK = "text", "reference", "muted", "badge", "figure", "stamp", "link"
+INSIDE = "inside"                                    # the state of a link that stays in this application
 PAD = 12
 ELASTIC_WEIGHT, ELASTIC_SHRINK = 1.0, 0.65           # columns of running text give way first when the window is narrow
 
@@ -34,12 +35,13 @@ class Cell:
     suffix: str = ""
     progress: float | None = None
     tip: str | None = None
+    note: str = ""                                       # a quiet line under a figure
 
     def item(self) -> QTableWidgetItem:
         item = QTableWidgetItem(self.text)
         item.setFlags(item.flags() & ~Qt.ItemIsEditable)
         item.setToolTip(self.text if self.tip is None else self.tip)
-        for role, value in ((KIND_ROLE, self.kind), (STATE_ROLE, self.state), (SUFFIX_ROLE, self.suffix), (PROGRESS_ROLE, self.progress)):
+        for role, value in ((KIND_ROLE, self.kind), (STATE_ROLE, self.state), (SUFFIX_ROLE, self.suffix), (PROGRESS_ROLE, self.progress), (NOTE_ROLE, self.note)):
             item.setData(role, value)
         return item
 
@@ -124,11 +126,11 @@ class RecordDelegate(QStyledItemDelegate):
         box = area.adjusted(PAD, 4, -PAD / 2, -4)
         body = self._font(option.font)
         if kind == LINK:
-            self._link(p, box, text, ink, hovered)
+            self._link(p, box, text, ink, hovered, "chevron_right" if state == INSIDE else "external")
         elif kind == BADGE:
             self._badge(p, box, text, t, state)
         elif kind == FIGURE:
-            self._figure(p, box, text + suffix, index.data(PROGRESS_ROLE), ink, state)
+            self._figure(p, box, text + suffix, index.data(PROGRESS_ROLE), ink, state, str(index.data(NOTE_ROLE) or ""))
         elif kind == STAMP:
             day, time = split_stamp(text)
             if QFontMetricsF(body).horizontalAdvance("30 Nov 2026") > box.width():
@@ -161,7 +163,7 @@ class RecordDelegate(QStyledItemDelegate):
         p.setPen(QColor(str(t[state])))
         p.drawText(pill.adjusted(16, 0, 0, 0), int(Qt.AlignVCenter | Qt.AlignLeft), label)
 
-    def _figure(self, p: QPainter, box: QRectF, text: str, progress, ink, state: str) -> None:
+    def _figure(self, p: QPainter, box: QRectF, text: str, progress, ink, state: str, note: str = "") -> None:
         font = self._font(p.font(), weight="weight_semibold")
         colour = ink(state if state != "neutral" else "text")
         if progress is None:
@@ -169,6 +171,8 @@ class RecordDelegate(QStyledItemDelegate):
             lines = [(first, font, colour)]
             if label:                                                    # a short qualifier under the figure
                 lines.append((label, self._font(p.font(), "font_caption", "weight_semibold"), ink("warning")))
+            if note:
+                lines.append((note, self._font(p.font(), "font_caption"), ink("text_secondary")))
             self._draw_lines(p, box, lines)
             return
         self._draw_lines(p, box.adjusted(0, -4, 0, -8), [(text, font, colour)])
@@ -180,14 +184,14 @@ class RecordDelegate(QStyledItemDelegate):
             p.setBrush(ink(state if state != "neutral" else "text_muted"))
             p.drawRoundedRect(QRectF(track.left(), track.top(), max(4.0, track.width() * min(1.0, float(progress))), 4), 2, 2)
 
-    def _link(self, p: QPainter, box: QRectF, text: str, ink, hovered: bool) -> None:
+    def _link(self, p: QPainter, box: QRectF, text: str, ink, hovered: bool, icon: str) -> None:
         font = self._font(p.font(), weight="weight_medium")
         font.setUnderline(True)
         metrics = QFontMetricsF(font)
         width = metrics.horizontalAdvance(text)
         self._draw_lines(p, QRectF(box.left(), box.top(), width + 2, box.height()), [(text, font, ink("accent"))])
         if box.width() >= width + 20:
-            draw_icon(p, "external", QRectF(box.left() + width + 6 + (1 if hovered else 0), box.center().y() - 7, 13, 13), ink("accent").name(), 1.9)
+            draw_icon(p, icon, QRectF(box.left() + width + 6 + (1 if hovered else 0), box.center().y() - 7, 13, 13), ink("accent").name(), 1.9)
 
 class RecordTable(QTableWidget, Themed):
     open_requested = Signal(int)
