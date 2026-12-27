@@ -252,6 +252,7 @@ class CardsDashboardPage(QWidget, Themed):
         self._missed: set[str] = set()                   # cards with newer data that could not be read yet
         self._counted_at = 0.0
         self._as_of: dict[str, str | None] = {}
+        self._last_sync: str | None = None               # as the service last reported it
         self._first: dict[str, tuple] = {}               # card key -> (record, link base, record type)
         self.stack = QStackedWidget()
         outer = QVBoxLayout(self)
@@ -651,6 +652,11 @@ class CardsDashboardPage(QWidget, Themed):
     def _show_date(self) -> None:
         self.date_label.setText(long_date(date.today()))
 
+    def show_last_sync(self, last_success: str | None) -> None:
+        """The time the service reports: it also moves on when a sync found nothing new and no card had to be read again."""
+        self._last_sync = last_success
+        self._show_sync()
+
     def _show_sync(self) -> None:
         known = {card: self._as_of[card.key] for card in self.cards if card.key in self._as_of}
         times = [t for t in known.values() if parse_utc(t) is not None]
@@ -659,7 +665,8 @@ class CardsDashboardPage(QWidget, Themed):
         elif len(times) < len(known):
             self.sync_label.setText("Not fully synchronised yet")
         else:
-            self.sync_label.setText(f"Last synchronised {stamp_ist(min(times))}")
+            newest = max(min(times), self._last_sync) if parse_utc(self._last_sync) is not None else min(times)      # same fixed format: text order is time order
+            self.sync_label.setText(f"Last synchronised {stamp_ist(newest)}")
         self.sync_label.setToolTip("\n".join(f"{card.title_label.text()}: {stamp_ist(t) or 'never'}" for card, t in known.items()))
 
     def _restyle(self) -> None:

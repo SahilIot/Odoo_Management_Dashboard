@@ -16,7 +16,7 @@ TEST_DATABASE = "newera_staging"           # automatic sync is for this one data
 MAX_UID = 2_147_483_647
 # name -> (field, default, smallest, largest)
 _NUMBERS = {
-    "ODOO_SYNC_INTERVAL_SECONDS": ("interval_seconds", 300, 60, 3600),
+    "ODOO_SYNC_INTERVAL_SECONDS": ("interval_seconds", 60, 60, 3600),
     "ODOO_OPEN_RECEIPTS_INTERVAL_SECONDS": ("open_receipts_seconds", 3600, 600, 86_400),
     "ODOO_FULL_RECONCILIATION_INTERVAL_SECONDS": ("full_seconds", 86_400, 21_600, 604_800),
     "ODOO_SESSION_IDLE_TIMEOUT_SECONDS": ("idle_seconds", 120, 90, 900),        # the desktop reports every 30 seconds
@@ -36,7 +36,7 @@ class AutoSyncSettings:
     api_key: str | None = field(default=None, repr=False)
     ca_file: str | None = field(default=None, repr=False)
     plain_http: bool = False               # true only for the permitted TEST address without TLS
-    interval_seconds: int = 300
+    interval_seconds: int = 60
     open_receipts_seconds: int = 3600
     full_seconds: int = 86_400
     idle_seconds: int = 120

@@ -58,6 +58,25 @@ def open_receipt_ids(session: Session) -> list[int]:
     return [i for i, t in session.execute(stmt)
             if isinstance(t, list) and len(t) == 2 and isinstance(t[1], str) and t[1].rsplit(": ", 1)[-1].strip() in OPEN_RECEIPT_TYPES]
 
+def _long_job(session: Session, settings: AutoSyncSettings, now: datetime, active: activity.Activity,
+              waiting: Callable[[str, bool], bool]) -> tuple[Job, datetime] | None:
+    arrived = active.oldest_started_at
+    checked = max(filter(None, (status.last_recheck(session, PICKING), status.last_full(session, PICKING)[0])), default=None)
+    if (checked is None or now - checked >= settings.open_receipts_interval) and not waiting(PICKING, False):
+        return Job(RECHECK, PICKING), (checked + settings.open_receipts_interval if checked is not None else arrived or now)
+    if arrived is None or now - arrived < FULL_AFTER_ARRIVAL:
+        return None
+    for model in status.MODELS:
+        at, scope = status.last_full(session, model)
+        outdated = model in RECONCILE_MODELS and scope != scope_of(model, tuple(SYNC_APPROVED_FIELDS[model]))
+        if (at is None or outdated or now - at >= settings.full_interval) and not waiting(model, True):
+            since = arrived + FULL_AFTER_ARRIVAL
+            return Job(FULL, model), (since if at is None or outdated else max(since, at + settings.full_interval))
+    return None
+
+def _last_long_start(session: Session) -> datetime | None:
+    return max(filter(None, (status.last_recheck(session, PICKING), *(status.last_full(session, m)[0] for m in status.MODELS))), default=None)
+
 def next_job(session: Session, settings: AutoSyncSettings, now: datetime, active: activity.Activity) -> Job | None:
     def waiting(model: str) -> bool:
         wait = status.retry_at(session, model)
@@ -68,6 +87,9 @@ def next_job(session: Session, settings: AutoSyncSettings, now: datetime, active
         return waiting(model) or (wait is not None and now < wait)
 
     asked = active.refresh_requested_at
+    covers: list[datetime] = []
+    turns: list[tuple[datetime, str]] = []                                  # (last covered, model) of the models that are due
+    requested = False
     for model in status.MODELS:
         state = session.get(SyncState, (SOURCE_TEST, model), populate_existing=True)
         covered = status.last_covered(session, model)
@@ -77,21 +99,22 @@ def next_job(session: Session, settings: AutoSyncSettings, now: datetime, active
             if wanted or not waiting(model):
                 return Job(FULL, model)                                     # never read completely: changes alone are not enough
             continue
+        covers.append(covered)
+        requested = requested or wanted
         interrupted = newest is not None and newest.error_code == status.STOPPED
         due = now - covered >= settings.interval or interrupted or (newest is not None and newest.status != STATUS_SUCCESS)
         if wanted or (due and not waiting(model)):
-            return Job(QUICK, model)
-    checked = max(filter(None, (status.last_recheck(session, PICKING), status.last_full(session, PICKING)[0])), default=None)
-    if (checked is None or now - checked >= settings.open_receipts_interval) and not waiting_long(PICKING, False):
-        return Job(RECHECK, PICKING)
-    if active.oldest_started_at is None or now - active.oldest_started_at < FULL_AFTER_ARRIVAL:
-        return None
-    for model in status.MODELS:
-        at, scope = status.last_full(session, model)
-        outdated = model in RECONCILE_MODELS and scope != scope_of(model, tuple(SYNC_APPROVED_FIELDS[model]))
-        if (at is None or outdated or now - at >= settings.full_interval) and not waiting_long(model, True):
-            return Job(FULL, model)
-    return None
+            turns.append((covered, model))
+    quick = Job(QUICK, min(turns, key=lambda t: t[0])[1]) if turns else None      # the longest-waiting first, so a slow Odoo cannot shut a model out
+    if quick is not None and requested:
+        return quick
+    found = _long_job(session, settings, now, active, waiting_long)
+    if found is None:
+        return quick
+    job, since = found
+    # Quick jobs go first. Only when a whole round of them has already passed this job over (a slow Odoo leaves no gap) is it its turn.
+    passed_over = min(covers, default=now) > max(since, _last_long_start(session) or since)
+    return job if quick is None or passed_over else quick
 
 class AutoSync:
     def __init__(self, settings: AutoSyncSettings, session_factory: Callable[[], sessionmaker[Session] | None], *,
