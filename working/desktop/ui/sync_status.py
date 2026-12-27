@@ -118,6 +118,7 @@ LOOKS = {sm.NOT_SYNCED: ("Not synced yet", "neutral", "info"), sm.SYNCING: ("Syn
          sm.FAILED: ("Sync failed", "overdue", "warning"), sm.PARTIAL: ("Partly synced", "warning", "warning"), sm.STALE: ("Out of date", "warning", "warning")}
 UNKNOWN = ("No connection", "warning", "warning")
 MANUAL = ("Auto-sync off", "neutral", "info")            # nothing refreshes the data by itself, so it is never shown as up to date
+PROBLEMS = ("warning", "overdue")
 ANSWERS = {sm.REQUESTED: "A new sync was requested.", sm.RUNNING: "A sync is already running; this one is shared by everybody.",
            sm.RECENT: "Odoo was read less than a minute ago, so no new sync was started.", sm.UNAVAILABLE: "Refresh showed the stored data again; no Odoo sync was started."}
 AREA_NAMES = {sm.RECEIPTS: "receipts", sm.QUALITY: "quality alerts"}
@@ -190,6 +191,7 @@ class SyncIndicator(QPushButton, Themed):
         self.setAccessibleName("Odoo sync")
         self.clicked.connect(lambda: QToolTip.showText(self.mapToGlobal(QPoint(0, self.height())), self.toolTip(), self))
         self._restyle()
+        self.hide()                                      # the sync works in the background; only a problem is worth a place in the header
 
     def show_status(self, status: sm.SyncStatus | None, answer: str = "") -> None:
         look, self._status = look_of(status), status
@@ -202,6 +204,8 @@ class SyncIndicator(QPushButton, Themed):
         if look != self._look:
             self._look = look
             self._restyle()
+        if status is None or status.state != sm.SYNCING:  # while a new attempt runs, a problem stays visible until it is solved
+            self.setVisible(look[1] in PROBLEMS)
 
     def _show_texts(self) -> None:
         texts = label_texts(self._status, self._last_success)
