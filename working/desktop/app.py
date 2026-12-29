@@ -1,11 +1,13 @@
 # Starting point of you Dashboard -> execute -m desktop
 from __future__ import annotations
 import argparse
+import signal
 import sys
 from datetime import timedelta
 from desktop.api.client import ApiClient
 from desktop.config import DEFAULT_BACKEND_URL, BackendUrlError
 
+SIGNAL_CHECK_MS = 300
 OLD_MINUTES, STALE_HOURS = 15, 24                        # the usual limits of the data freshness
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -18,6 +20,18 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--stale-after-hours", type=int, default=STALE_HOURS, metavar="HOURS",
                         help="without automatic sync: data older than this is 'out of date' (default: %(default)s)")
     return parser.parse_args(argv)
+
+def stop_with_the_terminal(app) -> object:
+    # Ctrl+C and a closed terminal end the application like its own close button: signed out, with nothing left running.
+    from PySide6.QtCore import QTimer
+
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: app.quit())
+    awake = QTimer(app)                     # Python only sees a signal while Python code runs
+    awake.timeout.connect(lambda: None)
+    awake.start(SIGNAL_CHECK_MS)
+    return awake
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(list(sys.argv[1:] if argv is None else argv))
@@ -46,5 +60,6 @@ def main(argv: list[str] | None = None) -> int:
     theme.install(app)                      # Fusion style, palette and stylesheet
     controller = AppController(api, theme=theme)
     app.aboutToQuit.connect(controller.shutdown)
+    stop_with_the_terminal(app)
     controller.start()
     return app.exec()

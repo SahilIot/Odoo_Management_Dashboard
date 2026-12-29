@@ -7,7 +7,7 @@ from typing import Any, Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from app.core import log as safe_log
-from app.models.sync import SOURCE_TEST, STATUS_SUCCESS, OdooRecord, SyncState
+from app.models.sync import SOURCE_TEST, STATUS_FAILED, STATUS_RUNNING, STATUS_SUCCESS, OdooRecord, SyncRun, SyncState
 from app.sync import activity, lease, status
 from app.sync.approved_fields import BACKFILL_FILTERS, OPEN_RECEIPT_TYPES, RECONCILE_MODELS, SYNC_APPROVED_FIELDS
 from app.sync.autosync_settings import AutoSyncSettings
@@ -15,7 +15,7 @@ from app.sync.lease import LeaseLost
 from app.sync.odoo_https import OdooHttpsHistoryReader, OdooHttpsReader, tls_context
 from app.sync.odoo_provider import OdooReadOnlyProvider, valid_odoo_datetime
 from app.sync.provider import ProviderError
-from app.sync.service import AUTOMATIC, KIND_BACKFILL, SyncRefused, SyncResult, SyncService, scope_of
+from app.sync.service import AUTOMATIC, KIND_BACKFILL, ORIGIN, SyncRefused, SyncResult, SyncService, scope_of
 
 LEADER = "auto-sync"                       # the row in sync_leases that says which worker runs the automatic sync
 LEADER_TTL = timedelta(minutes=3)          # longer than one request may take; another worker takes over after this
@@ -137,6 +137,7 @@ class AutoSync:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._token: int | None = None                                     # set while this worker is the leader
+        self._new_lead = False                                             # it has just become the leader: see _take_over
         self._connection: tuple[Any, Any] | None = None
         self._refusal: str | None = None                                   # a local problem (such as an unreadable CA file)
         self._first_tick: datetime | None = None
@@ -192,6 +193,11 @@ class AutoSync:
             self._first_tick = now
         if now - self._first_tick < timedelta(seconds=self.settings.initial_delay_seconds) or not self._lead(sessions):
             return None
+        if self._new_lead:
+            with sessions() as s:
+                self._take_over(s)
+                s.commit()
+            self._new_lead = False
         with sessions() as s:
             if status.blocked_by(s, self.started_at) is not None:
                 return None
@@ -248,12 +254,25 @@ class AutoSync:
                         s.rollback()
                         return False
                     self._token = lease.take(s, row, 0, LEADER_TTL)
+                    self._new_lead = True
                 s.commit()
                 return True
             except LeaseLost:
                 s.rollback()
                 self._token = None
                 return False
+
+    def _take_over(self, s: Session) -> None:
+        # Only the leader starts automatic syncs. One that is still marked as running when the lead changes was left by a backend that was
+        # killed, so it is ended here instead of blocking everybody until its lease runs out. Manual syncs are never touched.
+        for model in status.MODELS:
+            held = lease.locked_lease(s, model)
+            run = s.get(SyncRun, held.run_id) if held.run_id is not None else None
+            if run is None or run.status != STATUS_RUNNING or (run.reconcile_report or {}).get(ORIGIN) != AUTOMATIC:
+                continue
+            run.status, run.finished_at, run.error_code = STATUS_FAILED, self._clock(), status.STOPPED
+            run.error_message = "The backend ended during this sync."
+            lease.release(held)                                            # should that backend still live, its next write is refused
 
     def _give_up_lead(self) -> None:
         sessions = self._factory() if self._token is not None else None

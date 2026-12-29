@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLay
 from desktop.api import sync_models as sm
 from desktop.ui.components import IconTile
 from desktop.ui.formatting import IST, parse_utc, stamp_ist
-from desktop.ui.sync_status import ago
+from desktop.ui.sync_status import AREA_NAMES, ago
 from desktop.ui.widgets import StatusChip, Themed
 
 Tokens = Mapping[str, object]
@@ -32,6 +32,7 @@ LOOKS = {CHECKING: ("Checking the sync status…", "neutral", "refresh"), FRESH:
 NOT_COMPLETE = "Not fully synchronised yet"
 LISTS = 7
 MISSING_WHY = "Not read: {names}. The dashboard tries again by itself."
+NEW_DATA = "New data appears here as soon as it is stored."
 BEHIND_WHY = "The latest figures could not be read. The dashboard tries again by itself."
 UNREADABLE = "Sync time not readable"
 AUTOMATIC = {True: ("normal", "Automatic sync on"), False: ("info", "Automatic sync off")}
@@ -86,6 +87,21 @@ def usable(iso_utc: str | None, now: datetime) -> bool:
 def when_text(iso_utc: str | None, now: datetime, label: str = "Last successful sync") -> str:
     return f"{label}: {stamp_ist(iso_utc)}  ·  {ago(iso_utc, now)}" if usable(iso_utc, now) else NO_TIME
 
+def progress_text(status: sm.SyncStatus) -> str:         # how far the running sync is, as far as that can be known
+    area = AREA_NAMES.get(status.running, "records")
+    if not status.seen:
+        return f"Reading {area}…"
+    if not status.expected:
+        return f"Reading {area}: {status.seen:,} records so far."
+    return f"Reading {area}: {status.seen:,} of about {status.expected:,} records ({min(99, status.seen * 100 // status.expected)}%)."
+
+def next_text(status: sm.SyncStatus | None, now: datetime) -> str:
+    due = parse_utc(status.next_at) if status is not None and status.automatic and status.state != sm.SYNCING else None
+    if due is None:
+        return ""
+    what = "Next attempt" if status.state in (sm.FAILED, sm.PARTIAL) else "Next sync"
+    return f"{what} {(due + IST):%H:%M} IST" if due > now else f"{what} is due now"
+
 def judge(status: sm.SyncStatus | None, last_success: str | None, now: datetime, *, asked: bool = True, any_read: bool = False,
           behind: bool = False, missing: tuple[str, ...] = ()) -> Freshness:
     at = lambda kind, when, detail="", title=None: Freshness(kind, title or LOOKS[kind][0], when, detail)
@@ -99,7 +115,7 @@ def judge(status: sm.SyncStatus | None, last_success: str | None, now: datetime,
         kind = {sm.SYNCING: RUNNING, sm.FAILED: FAILED, sm.PARTIAL: PARTIAL}.get(status.state, INCOMPLETE)
         return at(kind, when, " ".join(x for x in (problem, why) if x))
     if status.state == sm.SYNCING:
-        return at(RUNNING, when, f"New data appears here as soon as it is stored. Latest problem: {problem}" if problem else "New data appears here as soon as it is stored.")
+        return at(RUNNING, when, " ".join(x for x in (progress_text(status), NEW_DATA, f"Latest problem: {problem}" if problem else "") if x))
     if status.state in (sm.FAILED, sm.PARTIAL):
         return at(FAILED if status.state == sm.FAILED else PARTIAL, when, " ".join(x for x in (problem, status.note) if x))
     if last_success is None and status.last_success is not None:
@@ -131,16 +147,22 @@ class FreshnessBar(QFrame, Themed):
         self.icon = IconTile(self.shown.icon, self.shown.role, tokens, 34, 18)
         words = QVBoxLayout()
         words.setSpacing(1)
+        words.addStretch(1)
         self.title_label, self.when_label, self.detail_label = (self._label(n) for n in ("freshness_title", "freshness_when", "freshness_detail"))
         for label in (self.title_label, self.when_label, self.detail_label):
             label.setWordWrap(True)
             words.addWidget(label)
+        words.addStretch(1)
         side = QVBoxLayout()
         side.setSpacing(5)
         self.automatic_chip = StatusChip(AUTOMATIC[False][1], "neutral", tokens)
+        self.next_label = self._label("next_sync")
+        self.next_label.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        self.next_label.hide()
         self.refreshed_label = self._label("last_refreshed")
         self.refreshed_label.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
         side.addWidget(self.automatic_chip, 0, Qt.AlignRight)
+        side.addWidget(self.next_label, 0, Qt.AlignRight)
         side.addWidget(self.refreshed_label, 0, Qt.AlignRight)
         row.addWidget(self.icon, 0, Qt.AlignVCenter)
         row.addLayout(words, 1)
@@ -183,6 +205,9 @@ class FreshnessBar(QFrame, Themed):
         self.when_label.setText(found.when)
         self.detail_label.setText(found.detail)
         self.detail_label.setVisible(bool(found.detail))
+        upcoming = next_text(self.status, utc_now())
+        self.next_label.setText(upcoming)
+        self.next_label.setVisible(bool(upcoming))
         self.setAccessibleName(f"{found.title}. {found.when}")
         self.setAccessibleDescription(found.detail)
         if (before.role, before.icon) != (found.role, found.icon):
@@ -197,4 +222,5 @@ class FreshnessBar(QFrame, Themed):
         self.title_label.setStyleSheet(css("text" if role in ("normal", "neutral") else role, "font_body", "weight_semibold"))
         self.when_label.setStyleSheet(css("text_secondary", "font_body"))
         self.detail_label.setStyleSheet(css("text_muted", "font_caption"))
-        self.refreshed_label.setStyleSheet(css("text_muted", "font_caption"))
+        for label in (self.next_label, self.refreshed_label):
+            label.setStyleSheet(css("text_muted", "font_caption"))

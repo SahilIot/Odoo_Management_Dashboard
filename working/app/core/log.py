@@ -6,6 +6,7 @@ import re
 import stat
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from typing import Any
@@ -267,3 +268,62 @@ def configure_logs(level: str, log_file: str | None) -> str:
 
 def elapsed_ms(start: float) -> int:
     return max(0, int((time.perf_counter() - start) * 1000))
+
+# The log of a normal start: everything the terminal shows is also kept in a file, for the next time something went wrong.
+LOG_FOLDER, LOG_NAME = "logs", "backend.log"
+HIDDEN = "[hidden]"
+
+class _TerminalLog(_SafeRotatingFileHandler):
+    terminator = ""                         # the text brings its own line ends
+
+    _in_line = False
+
+    def shouldRollover(self, record: logging.LogRecord) -> bool:      # noqa: N802 - never in the middle of a line
+        in_line, self._in_line = self._in_line, not record.msg.endswith("\n")
+        return not in_line and bool(super().shouldRollover(record))
+
+class _Copy:
+    # Writes to the terminal and to the file. The secrets of this process are never written to either.
+    def __init__(self, stream: Any, handler: logging.Handler, hide: list[str]):
+        self._stream, self._handler, self._hide = stream, handler, hide
+
+    def write(self, text: str) -> int:
+        shown = text
+        for secret in self._hide:
+            shown = shown.replace(secret, HIDDEN)
+        print(shown, end="", file=self._stream)
+        if shown:
+            self._handler.handle(logging.LogRecord("terminal", logging.INFO, "", 0, shown, None, None))
+        return len(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+def _numbered(name: str) -> str:            # backend.log.1 -> backend.1.log, which the *.log line of .gitignore also covers
+    base, ending, number = name.rsplit(".", 2)
+    return f"{base}.{number}.{ending}"
+
+@contextmanager
+def kept_log(project: str, hide: list[str]):
+    # PROJECT/logs/backend.log, readable by its owner only, at most five files. Gives its path, or None when it cannot be written.
+    folder = os.path.join(project, LOG_FOLDER)
+    path = os.path.join(folder, LOG_NAME)
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        if os.path.islink(folder) or _check_log_file(path) is not None:
+            raise OSError
+        handler = _TerminalLog(path, maxBytes=MAX_LOG_BYTES, backupCount=BACKUP_COUNT, encoding="utf-8")
+    except OSError:
+        yield None
+        return
+    handler.namer = _numbered
+    out, err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = _Copy(out, handler, hide), _Copy(err, handler, hide)
+    try:
+        yield path
+    finally:
+        sys.stdout, sys.stderr = out, err
+        handler.close()

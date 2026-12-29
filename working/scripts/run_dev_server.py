@@ -1,7 +1,9 @@
 
 from __future__ import annotations
+import contextlib
 import os
 import re
+import shlex
 import stat
 import sys
 from dataclasses import replace
@@ -12,7 +14,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-EXIT_OK, EXIT_CONFIG, EXIT_REFUSED = 0, 2, 3
+EXIT_OK, EXIT_CONFIG, EXIT_REFUSED, EXIT_DATABASE = 0, 2, 3, 4
 PREFIX = "DASHBOARD_"
 VAR_ENV, VAR_DEV_URL, VAR_PROD_URL = "DASHBOARD_ENV", "DASHBOARD_DEV_DATABASE_URL", "DASHBOARD_PROD_DATABASE_URL"
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -21,7 +23,12 @@ FORBIDDEN_PG_VARIABLES = ("PGPASSWORD", "PGHOSTADDR", "PGSERVICE", "PGSERVICEFIL
 ALLOWED_URL_OPTIONS = ("sslmode", "connect_timeout", "application_name")
 _OPTION_VALUE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 NO_DAILY_CHECK = "--no-daily-check"
-USAGE = f"usage: run_dev_server.py [--check-config | --check-odoo | {NO_DAILY_CHECK}]"
+DESKTOP_ADDRESS = "--desktop-address"
+USAGE = f"usage: run_dev_server.py [--check-config | --check-odoo | {DESKTOP_ADDRESS} | {NO_DAILY_CHECK}]"
+VAR_SECRET = "DASHBOARD_JWT_SECRET"
+DATABASE_HELP = f"{VAR_DEV_URL} looks like postgresql+psycopg://USER@localhost/DATABASE. Its password belongs in ~/.pgpass."
+SECRET_HELP = """DASHBOARD_JWT_SECRET signs the logins. Create it once; this command adds a random one to the settings file without showing it:
+  printf '\\nDASHBOARD_JWT_SECRET=%s\\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" >> {file}"""
 
 class _Refused(Exception):
     pass
@@ -94,17 +101,22 @@ def _auto_sync(env: Mapping[str, str], out: TextIO, test_backend: bool):
     from app.sync.autosync_settings import VAR_API_KEY, load
 
     settings = load(env, test_backend=test_backend)
+    often = f"It runs every {_span(settings.interval_seconds)}, and only while somebody has the dashboard open."
     os.environ.pop(VAR_API_KEY, None)              # from here on only the settings object holds the key
     if settings.ready and settings.plain_http:
         print("Automatic Odoo sync: on (plain HTTP, TEST server only). WARNING: the API key and the data travel UNENCRYPTED. "
-              "It runs only while somebody has the dashboard open.", file=out)
+              + often, file=out)
     elif settings.ready:
-        print("Automatic Odoo sync: on (HTTPS). It runs only while somebody has the dashboard open.", file=out)
+        print("Automatic Odoo sync: on (HTTPS). " + often, file=out)
     elif settings.enabled:
         print(f"Automatic Odoo sync: OFF. {settings.problem}", file=out)
     else:
         print("Automatic Odoo sync: off (ODOO_AUTO_SYNC_ENABLED is not true).", file=out)
     return settings
+
+
+def _span(seconds: int) -> str:
+    return f"{seconds // 60} minute{'' if seconds == 60 else 's'}" if seconds % 60 == 0 else f"{seconds} seconds"
 
 
 def _check_odoo(auto_sync, out: TextIO, err: TextIO, readers=None) -> int:
@@ -124,18 +136,112 @@ def _check_odoo(auto_sync, out: TextIO, err: TextIO, readers=None) -> int:
           + " The API key was not sent.", file=out)
     return EXIT_OK
 
-def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None,
-         runner: Callable[[object], None] | None = None, out: TextIO | None = None, err: TextIO | None = None,
-         home: str | None = None, stat_fn: Callable[..., os.stat_result] = os.stat) -> int:
+def _settings_of(project: str | None, environ: Mapping[str, str] | None, err: TextIO) -> dict[str, str] | None:
+    env = dict(os.environ if environ is None else environ)
+    if project is None:
+        return env
+    from app.core import env_file
+
+    try:
+        env, notes = env_file.combine(env_file.read(project), env)
+    except env_file.EnvFileError as exc:           # its text holds names and line numbers, never a value
+        print(f"Configuration error: {exc}", file=err)
+        return None
+    for note in notes:
+        print(note, file=err)
+    return env
+
+
+def _all_missing(project: str, env: Mapping[str, str], err: TextIO) -> bool:
+    # Every required setting that is not there, at once and by name, with what to do about it.
+    from app.core import env_file
+
+    missing = [name for name in (VAR_SECRET, VAR_DEV_URL) if not str(env.get(name) or "").strip()]
+    if missing:
+        path = os.path.join(project, env_file.FILE_NAME)
+        where = f"are missing in {path}" if os.path.exists(path) else f"are needed, and there is no settings file {path}"
+        print(f"Configuration error: these settings {where}: {', '.join(missing)}.", file=err)
+        if VAR_SECRET in missing:
+            print(SECRET_HELP.format(file=shlex.quote(path)), file=err)
+        if VAR_DEV_URL in missing:
+            print(DATABASE_HELP, file=err)
+    return bool(missing)
+
+
+def _desktop_address(env: Mapping[str, str], out: TextIO, err: TextIO, who_answers=None) -> int:
+    # Where the desktop application finds the backend. Only the port is looked at; no secret is needed or shown.
+    from app.config import BIND_HOST, ConfigError
+    from app.core import settings, startup
+
+    try:
+        port = settings._port(env)
+    except ConfigError as exc:
+        print(f"Configuration error: {exc}", file=err)
+        return EXIT_CONFIG
+    if (who_answers or startup.who_answers)(port) != startup.OURS:
+        print("The backend does not answer yet. Start it in another terminal with ./start_server.sh, then sign in.", file=err)
+    print(f"http://{BIND_HOST}:{port}", file=out)
+    return EXIT_OK
+
+
+def _serve_once(project: str, settings, auto_sync, out: TextIO, err: TextIO) -> int:
+    from app.core import startup
+
+    with startup.only_one(project) as alone:
+        found = startup.who_answers(settings.port)
+        if found == startup.OURS or not alone:
+            print("The backend is already running, so no second one was started. To restart it, press Ctrl+C in its own terminal first.", file=out)
+            return EXIT_OK
+        if found == startup.OTHER:
+            print(f"Port {settings.port} is used by another program. Close it, or set another DASHBOARD_PORT.", file=err)
+            return EXIT_CONFIG
+        problem = startup.database_problem(settings)
+        if problem is not None:
+            print(problem, file=err)
+            return EXIT_DATABASE
+        startup.closing_the_terminal_stops_cleanly()
+        print("The backend is starting. Press Ctrl+C to stop it.", file=out, flush=True)
+        try:
+            _start(settings, auto_sync)
+        except KeyboardInterrupt:                  # the server has already finished its clean-up
+            pass
+        except SystemExit:
+            print(f"The server could not start. Is port {settings.port} in use?", file=err)
+            return EXIT_CONFIG
+        print("The backend has stopped.", file=out)
+        return EXIT_OK
+
+
+def main(argv: list[str] | None = None, *, project: str | None = None, **options) -> int:
+    # PROJECT is the folder of a real start: its settings file is read, its log is kept, and only one backend runs in it.
+    asked = list(sys.argv[1:] if argv is None else argv)
+    hide: list[str] = []
+    log = contextlib.nullcontext()
+    if project is not None and asked in ([], [NO_DAILY_CHECK]):
+        from app.core.log import kept_log
+        log = kept_log(project, hide)
+    with log as path:
+        if path is not None:
+            print(f"Log file: {path}")
+        return _main(asked, project=project, hide=hide, **options)
+
+
+def _main(argv: list[str], *, project: str | None, hide: list[str], environ: Mapping[str, str] | None = None,
+          runner: Callable[[object], None] | None = None, out: TextIO | None = None, err: TextIO | None = None,
+          home: str | None = None, stat_fn: Callable[..., os.stat_result] = os.stat) -> int:
     out = out if out is not None else sys.stdout
     err = err if err is not None else sys.stderr
-    argv = list(sys.argv[1:] if argv is None else argv)
-    if argv not in ([], ["--check-config"], ["--check-odoo"], [NO_DAILY_CHECK]):
+    if argv not in ([], ["--check-config"], ["--check-odoo"], [DESKTOP_ADDRESS], [NO_DAILY_CHECK]):
         print(USAGE, file=err)  # arguments are never echoed
         return EXIT_CONFIG
     check_only = bool(argv) and argv != [NO_DAILY_CHECK]
-    env = dict(os.environ if environ is None else environ)
     try:
+        env = _settings_of(project, environ, err)
+        if env is None:
+            return EXIT_CONFIG
+        hide.extend(v.strip() for v in (env.get(VAR_SECRET), env.get("ODOO_SYNC_API_KEY")) if isinstance(v, str) and len(v.strip()) >= 8)
+        if argv == [DESKTOP_ADDRESS]:
+            return _desktop_address(env, out, err)
         for name in FORBIDDEN_PG_VARIABLES:
             if name in env:
                 raise _Refused(f"{name} is set. It can redirect the database connection or carry a password; "
@@ -149,6 +255,8 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
             raise _Refused(f"{VAR_PROD_URL} must not be set for the development launcher.")
         from app.config import ConfigError
         from app.core.settings import ENV_DEVELOPMENT, load_dashboard_settings
+        if project is not None and _all_missing(project, env, err):
+            return EXIT_CONFIG
         try:
             settings = load_dashboard_settings(dash)
         except ConfigError as exc:
@@ -163,6 +271,9 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
     except _Refused as exc:
         print(f"Refused: {exc}", file=err)
         return EXIT_REFUSED
+    except ModuleNotFoundError as exc:
+        print(f"A Python package is missing ({exc.name}). Run: .venv/bin/python -m pip install -r requirements.txt", file=err)
+        return EXIT_CONFIG
     except Exception as exc:  # fixed text only: details could hold secrets
         print(f"Unexpected error ({type(exc).__name__}); details withheld.", file=err)
         return EXIT_CONFIG
@@ -185,6 +296,8 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         auto_sync = replace(auto_sync, daily_check=False)
         print("Daily full check: OFF for this start only. No complete list is read automatically. The next start without this option checks again.", file=out)
     try:
+        if project is not None and runner is None:
+            return _serve_once(project, settings, auto_sync, out, err)
         runner(settings) if runner is not None else _start(settings, auto_sync)
     except Exception as exc:
         print(f"The server stopped with an error ({type(exc).__name__}); details withheld.", file=err)
@@ -193,4 +306,4 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(project=_ROOT))

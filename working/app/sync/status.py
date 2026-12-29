@@ -27,6 +27,9 @@ MESSAGES = {
     "database_error": "The dashboard database reported an error.", "stale_run": "A sync was interrupted.",
     "lease_lost": "Another sync took over.", "limit": "A sync stopped at its record limit."}
 OTHER_MESSAGE = "The last sync did not complete."
+SWITCHED_OFF = "Automatic sync is switched off in the settings of the backend (ODOO_AUTO_SYNC_ENABLED), so the data only changes after a manual sync."
+FIRST_READ_GOES_ON = "The first synchronisation is under way: {done} of {all} parts are complete."
+FIRST_READ_OFF = "The first complete read is switched off for this start of the backend (--no-daily-check)."
 
 
 def _kind():
@@ -175,15 +178,20 @@ def summary(session: Session, settings: AutoSyncSettings, now: datetime, *, sinc
         times = []
         for model in MODELS:
             covered, wait = last_covered(session, model), retry_at(session, model)
+            if covered is None and not settings.daily_check:           # it needs a complete read, and this start makes none
+                continue
             due = covered + settings.interval if covered is not None else now
             times.append(max(due, wait) if wait is not None else due)
-        next_at = max(min(times), now)
+        next_at = max(min(times), now) if times else None
     recent = _last_poll(session)
     expected = None
     if run is not None and run.mode == MODE_FULL:
         expected = session.scalar(select(SyncRun.records_seen).where(*_of(run.model), SyncRun.status == STATUS_SUCCESS, SyncRun.mode == MODE_FULL)
                                   .order_by(SyncRun.id.desc()).limit(1))
-    note = settings.problem if settings.enabled and settings.problem else None if settings.enabled else "Automatic sync is switched off."
+    note = settings.problem if settings.enabled and settings.problem else None if settings.enabled else SWITCHED_OFF
+    if automatic and oldest_success is None:
+        done = sum(last_covered(session, m) is not None for m in MODELS)
+        note = FIRST_READ_OFF if not settings.daily_check else FIRST_READ_GOES_ON.format(done=done, all=len(MODELS)) if done and problem is None else None
     if blocked is not None:
         note = MESSAGES.get(blocked, OTHER_MESSAGE) + " Automatic sync has stopped until the backend is restarted with a corrected configuration."
     return SyncStatus(state=state, automatic=automatic, note=note, last_success_at=oldest_success, next_at=next_at,

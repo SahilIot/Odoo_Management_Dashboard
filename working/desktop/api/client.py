@@ -43,6 +43,11 @@ class ApiClient:
         with self._lock:
             self._token = token
 
+    def _drop_token(self, token: str | None) -> None:
+        with self._lock:                                         # a late answer to an earlier login must not end the present one
+            if self._token == token:
+                self._token = None
+
     def _get_token(self) -> str | None:
         with self._lock:
             return self._token
@@ -61,6 +66,7 @@ class ApiClient:
         if not is_loopback_host(httpx.URL(url).host):             # defence in depth: never leave this computer
             raise ConnectionFailed()
         headers: dict[str, str] = {}
+        token = None
         if auth:
             token = self._get_token()
             if token is None:
@@ -73,13 +79,13 @@ class ApiClient:
             raise ConnectionFailed() from None
         except httpx.HTTPError:
             raise ConnectionFailed() from None
-        return self._interpret(response, auth=auth, path=path)
+        return self._interpret(response, auth=auth, path=path, token=token)
 
-    def _interpret(self, response: httpx.Response, *, auth: bool, path: str) -> Any:
+    def _interpret(self, response: httpx.Response, *, auth: bool, path: str, token: str | None = None) -> Any:
         status = response.status_code
         if status == 401:
             if auth:
-                self._set_token(None)                             # the token is dead: forget it
+                self._drop_token(token)                           # the token is dead: forget it
                 raise SessionExpired()
             raise LoginFailed()
         if status == 403:
