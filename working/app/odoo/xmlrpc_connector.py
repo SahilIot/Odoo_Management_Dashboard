@@ -33,7 +33,7 @@ HTTP_WARNING = (
 )
 
 class OdooError(Exception):
-  pass
+    pass
 
 class OdooConfigurationError(OdooError):
     pass

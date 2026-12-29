@@ -1,7 +1,7 @@
 from __future__ import annotations
 import time
 from datetime import date
-from typing import Callable, Iterable, Mapping
+from typing import Iterable, Mapping
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
@@ -11,27 +11,25 @@ from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, Q
 from desktop.api.aging_models import NEVER_SYNCED
 from desktop.api.material_return_models import NOT_SYNCED as RETURNS_NOT_SYNCED, OK as RETURNS_OK
 from desktop.api.client import ApiClient
-from desktop.api.errors import ApiError, SessionExpired
-from desktop.api.overview_models import NOT_SYNCED as LIST_NOT_SYNCED, SCHEDULED, READY_SINCE, STAGE_ENTRY, Overview, OverviewRecord
-from desktop.api.purchase_models import validate_record_link
-from desktop.api.sync_models import NOT_SYNCED as NEVER_READ, QUALITY, RECEIPTS, SYNCING, SyncStatus
+from desktop.api.errors import ApiError, ConnectionFailed, PermissionDenied, SessionExpired
+from desktop.api.overview_models import Overview
+from desktop.api.sync_models import QUALITY, RECEIPTS, SyncStatus
+from desktop.navigation import OPERATIONS
 from desktop.ui import motion
-from desktop.ui.action_required import MODULES, UNKNOWN_AGE, ActionRequired
 from desktop.ui.backorders_section import NOT_SYNCED as LINKS_NOT_SYNCED, BackordersSection
 from desktop.ui.components import CountLabel, CrossFade, IconTile, RefreshButton, mix
 from desktop.ui.detail_page import DetailPage
 from desktop.ui.dropship_section import SYNC_FAILED as DROPSHIP_SYNC_FAILED, DropshipSection
 from desktop.ui.formatting import long_date, parse_utc, stamp_ist
+from desktop.ui.freshness import FreshnessBar, limits, utc_now
 from desktop.ui.gr_entries_section import GrEntriesSection
 from desktop.ui.incoming_qc_section import IncomingQcSection
 from desktop.ui.kpi_strip import KpiStrip
 from desktop.ui.material_returns_section import MaterialReturnsSection
 from desktop.ui.nem_delays_section import NemDelaysSection
-from desktop.ui.table_section import ANY, DASH, OPEN_TEXT, default_opener, duration_text
+from desktop.ui.table_section import ANY, duration_text
 from desktop.ui.responsive import CONTENT_MAX_WIDTH, PAGE_PADDING
-from desktop.ui.shell import ElidedLabel
 from desktop.ui.stage_aging_section import NOT_RECORDED, NOT_SYNCED, SYNC_FAILED, StageAgingSection, sync_state
-from desktop.ui.sync_status import PROBLEMS, look_of
 from desktop.ui.widgets import StatusChip, Themed, _IconLabel
 from desktop.workers import TaskRunner
 
@@ -57,12 +55,11 @@ VIEW_DETAILS = "View Details →"
 BACK_TEXT = "← Back to Dashboard"
 UNAVAILABLE = "—"
 CLEAR_TEXT = "All clear"
-# (width, cards per row): the first width that fits decides, so the six cards share one row, stand three and three, in pairs or in one column
-COLUMNS_FROM = ((1680, 6), (860, 3), (600, 2), (0, 1))
-CARD_HEIGHT = 150
-OVERVIEW = "overview"                                    # the request that belongs to the key figures and the urgent records, not to a card
-SUPPLIER_FROM = 760                                      # width of a row in 'Look at these first' from which it also names the supplier
-IN_ACTION = "Listed in Action required"
+# (width, cards per row): the first width that fits decides. Four in a row stand exactly below the four key figures.
+COLUMNS_FROM = ((1000, 4), (860, 3), (600, 2), (0, 1))
+CARD_HEIGHT = 176
+OVERVIEW = "overview"                                    # the one request that answers for the key figures and all cards
+MODULES = {o.key: o.title for o in OPERATIONS}           # the names of the lists in the sidebar
 RECOUNT_AFTER = 15 * 60                                  # seconds: records reach 48 hours, 3 days, ... without any change in the source system
 
 class DashboardCard(QPushButton, Themed):
@@ -104,14 +101,12 @@ class DashboardCard(QPushButton, Themed):
         figures.addWidget(self.chip, 0, Qt.AlignVCenter)
         col.addLayout(figures)
         col.addStretch(1)
-        bottom = QHBoxLayout()
-        bottom.setSpacing(8)
         self.caption_label = QLabel(caption)
         self.caption_label.setWordWrap(True)
         self.action_label = QLabel(VIEW_DETAILS)
-        bottom.addWidget(self.caption_label, 1, Qt.AlignBottom)
-        bottom.addWidget(self.action_label, 0, Qt.AlignBottom)
-        col.addLayout(bottom)
+        col.addWidget(self.caption_label)                # the whole width: in a row of four most captions still need one line
+        col.addSpacing(7)
+        col.addWidget(self.action_label, 0, Qt.AlignLeft)
         for label in (self.icon_label, self.title_label, self.count_label, self.unit_label, self.caption_label, self.action_label):
             label.setTextFormat(Qt.PlainText)
             label.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -124,6 +119,11 @@ class DashboardCard(QPushButton, Themed):
 
     def set_loading(self) -> None:
         self.count_label.set_loading(True)
+
+    def set_never_read(self, caption: str) -> None:      # nothing was ever read: neither "0" nor "all clear"
+        self.set_count(None, caption)
+        self.chip.setVisible(True)
+        self.chip.set_state("info", LINKS_NOT_SYNCED)
 
     def set_count(self, count: int | None, caption: str | None = None, urgent: bool | None = None) -> None:
         self.count = count
@@ -196,75 +196,6 @@ class DashboardCard(QPushButton, Themed):
         self.action_label.setStyleSheet(css("accent", "font_caption", "weight_semibold"))
         self._lifted(self._lift.value)
 
-class FirstRecordRow(QWidget, Themed):
-    """One list and its next record: the list's name above the reference, then company, supplier, the measure of that list and the link."""
-    def __init__(self, tokens: Tokens, title: str, icon: str, accent: str, open_record: Callable[[], None], last: bool):
-        super().__init__()
-        self._init_theme(tokens)
-        self._last = last
-        self.setObjectName("first_record_row")
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setMinimumHeight(62)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(18, 8, 14, 8)
-        row.setSpacing(14)
-        self.icon = IconTile(icon, accent, tokens, 34, 18)
-        self.name, self.reference, self.company, self.supplier, self.measure = (self._label(x) for x in (title, DASH, "", "", ""))
-        names = QVBoxLayout()
-        names.setSpacing(1)
-        names.addWidget(self.name)
-        names.addWidget(self.reference)
-        self.button = QPushButton(OPEN_TEXT)
-        self.button.setCursor(Qt.PointingHandCursor)
-        self.button.setAccessibleName(f"{OPEN_TEXT}: {title}")
-        self.button.setEnabled(False)
-        self.button.clicked.connect(lambda: open_record())       # without the button's own "checked" value
-        row.addWidget(self.icon, 0)
-        row.addLayout(names, 3)
-        self.company.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
-        self.company.setFixedWidth(36)
-        for label, share in ((self.company, 0), (self.supplier, 4), (self.measure, 7)):
-            row.addWidget(label, share)
-        row.addWidget(self.button, 0)
-        self._restyle()
-
-    @staticmethod
-    def _label(text: str) -> ElidedLabel:
-        label = ElidedLabel(text)
-        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        return label
-
-    def show_record(self, reference: str, company: str, supplier: str, measure: str, can_open: bool) -> None:
-        self.reference.setText(reference)
-        self.company.setText(company)
-        self.supplier.setText(supplier)
-        self.measure.setText(measure)
-        self.button.setEnabled(can_open)
-        self._paint_reference(bool(measure))
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self.supplier.setVisible(self.width() >= SUPPLIER_FROM)      # in a small window the reference and the measure need the room
-
-    def show_state(self, words: str) -> None:            # there is no record to show, and why
-        self.show_record(words, "", "", "", False)
-
-    def _paint_reference(self, record: bool) -> None:
-        t = self.tokens
-        self.reference.setStyleSheet(f"color: {t['text' if record else 'text_secondary']}; font-size: {t['font_body']}pt; "
-                                     f"font-weight: {t['weight_semibold' if record else 'weight_regular']}; background: transparent; border: none;")
-
-    def _restyle(self) -> None:
-        t = self.tokens
-        line = "none" if self._last else f"{t['border_width']}px solid {t['divider']}"
-        self.icon.set_tokens(t)
-        self.setStyleSheet(f"QWidget#first_record_row {{ background: transparent; border: none; border-bottom: {line}; }} "
-                           f"QWidget#first_record_row:hover {{ background: {t['row_hover']}; }}")
-        for label, role, size, weight in ((self.name, "text_muted", "font_caption", "weight_medium"), (self.company, "text_secondary", "font_body", "weight_medium"),
-                                          (self.supplier, "text_secondary", "font_body", "weight_regular"), (self.measure, "text", "font_body", "weight_medium")):
-            label.setStyleSheet(f"color: {t[role]}; font-size: {t[size]}pt; font-weight: {t[weight]}; background: transparent; border: none;")
-        self._paint_reference(bool(self.measure.text()))
-
 class CardsDashboardPage(QWidget, Themed):
     session_expired = Signal()
     view_changed = Signal(str)                           # "home" or a card key
@@ -272,24 +203,31 @@ class CardsDashboardPage(QWidget, Themed):
     sync_requested = Signal()                            # a Refresh button was pressed
 
     def __init__(self, tokens: Tokens, api: ApiClient | None = None, runner: TaskRunner | None = None, parent: QWidget | None = None,
-                 *, username: str = "", opener: Callable[[str], bool] = default_opener):
+                 *, username: str = ""):
         super().__init__(parent)
         self._init_theme(tokens)
-        self._api, self._runner, self._opener = api, runner, opener
+        self._api, self._runner = api, runner
         self.setObjectName("cards_dashboard")
         self.loaded = False
         self._generation = 0
-        self._waiting = 0                                # count requests of the current round that have not answered yet
+        self._waiting = 0                                # requests of the current round that have not answered yet
+        self._keys: set[str] = set()                     # what the current round was started for
+        self._beat = self._round_beat = 0                # sync answers so far; how many there were when the round started
+        self._complete = False                           # everything on the cards comes from one complete reading
+        self._from_lists = False                         # ... that asked the seven lists one by one, because the overview could not be read
+        self._read_versions: tuple | None = None         # of the stored data at that reading (None: not known)
+        self._good_until: str | None = None              # that reading is known to hold up to this moment
+        self._whole = False                              # the running round asks all seven lists
+        self._read_lists: dict[str, str | None] = {}     # the lists that answered in the latest round of that kind, with their times
+        self._status_at_start: SyncStatus | None = None  # the sync status when the running round began
         self._closed = False                             # the window is going away; late answers no longer matter
         self._broken: set[str] = set()                   # cards whose last request failed
         self._quiet = False                              # the running round is a background refresh
         self._missed: set[str] = set()                   # cards with newer data that could not be read yet
         self._counted_at = 0.0
         self._as_of: dict[str, str | None] = {}
-        self._last_sync: str | None = None               # as the service last reported it
-        self._overview: Overview | None = None
-        self._states: dict[str, str] = {}                # card key -> why its list is empty; no entry while it lists records
-        self._sync_problem: tuple[str, str] | None = None        # words and colour role, while the sync needs attention
+        self._sync_status: SyncStatus | None = None
+        self._sync_asked = False                         # the service has answered, or failed to answer, at least once
         self.stack = QStackedWidget()
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -331,7 +269,7 @@ class CardsDashboardPage(QWidget, Themed):
         wrap.addStretch(1)
         col = QVBoxLayout(content)
         col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(22)
+        col.setSpacing(20)
 
         head = QHBoxLayout()
         head.setSpacing(16)
@@ -345,16 +283,14 @@ class CardsDashboardPage(QWidget, Themed):
         facts = QVBoxLayout()
         facts.setSpacing(8)
         facts.addStretch(1)
-        self.date_label, self.sync_label = self._plain("", "home_date"), self._plain("", "home_sync")
-        self.date_line, self.sync_line, self._sync_icon = QWidget(), QWidget(), _IconLabel("warning", "warning", 16, tokens)
-        for holder, icon, label in ((self.date_line, _IconLabel("calendar", "text_muted", 16, tokens), self.date_label), (self.sync_line, self._sync_icon, self.sync_label)):
-            line = QHBoxLayout(holder)
-            line.setContentsMargins(0, 0, 0, 0)
-            line.setSpacing(8)
-            line.addWidget(icon, 0)
-            line.addWidget(label, 1)
-            facts.addWidget(holder)
-        self.sync_line.hide()                            # the sync works in the background; only a problem is worth a place here
+        self.date_label = self._plain("", "home_date")
+        self.date_line = QWidget()
+        line = QHBoxLayout(self.date_line)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(8)
+        line.addWidget(_IconLabel("calendar", "text_muted", 16, tokens), 0)
+        line.addWidget(self.date_label, 1)
+        facts.addWidget(self.date_line)
         facts.addStretch(1)
         self.refresh_button = RefreshButton(tokens, "Refresh dashboard counts")
         self.refresh_button.clicked.connect(self._refresh_clicked)
@@ -363,9 +299,8 @@ class CardsDashboardPage(QWidget, Themed):
         head.addSpacing(8)
         head.addWidget(self.refresh_button, 0, Qt.AlignVCenter)
         col.addLayout(head)
+        self.freshness = FreshnessBar(tokens)
 
-        self.grid = QGridLayout()
-        self.grid.setSpacing(18)
         self.nem_card = DashboardCard(tokens, "nem", NEM_TITLE, "truck", "coral", NEM_CAPTION, ("overdue", "Delayed"))
         self.backorder_card = DashboardCard(tokens, "backorder", BACKORDER_TITLE, "follow_up", "coral", BACKORDER_CAPTION, ("warning", "Past 48 h"))
         self.ready_card = DashboardCard(tokens, "ready", READY_TITLE, "inventory", "amber", READY_CAPTION, ("warning", "Past 48 h"))
@@ -378,37 +313,17 @@ class CardsDashboardPage(QWidget, Themed):
         self.status.hide()
         self.kpis = KpiStrip(tokens, {card.key: card.title_label.text() for card in self.cards})
         self.kpis.chosen.connect(lambda key, group: self.open_detail(key, group=group))
-        self.action = ActionRequired(tokens)
-        self.action.details_requested.connect(lambda key, reference: self.open_detail(key, reference=reference))
-        col.addWidget(self.status)
-        col.addWidget(self.kpis)
-        col.addWidget(self.action)
+        self.grid = QGridLayout()
+        self.grid.setSpacing(14)                         # as between the key figures
+        for part in (self.freshness, self.status, self.kpis):
+            col.addWidget(part)
         col.addLayout(self.grid)
 
-        self.first_panel = QFrame()
-        self.first_panel.setObjectName("first_records")
-        panel = QVBoxLayout(self.first_panel)
-        panel.setContentsMargins(1, 14, 1, 4)
-        panel.setSpacing(0)
-        titles = QVBoxLayout()
-        titles.setContentsMargins(18, 0, 18, 10)
-        titles.setSpacing(2)
-        self.first_title = self._plain("Look at these first", "first_title")
-        self.first_note = self._plain("The next record of each list, in the list's own order. Records in Action required are not repeated here.", "first_note", True)
-        titles.addWidget(self.first_title)
-        titles.addWidget(self.first_note)
-        panel.addLayout(titles)
-        self.first_rows: dict[str, FirstRecordRow] = {}
-        for i, (key, icon, accent) in enumerate((("nem", "truck", "coral"), ("backorder", "follow_up", "coral"), ("ready", "inventory", "amber"), ("aging", "alert_shield", "rose"),
-                                                 ("gr", "receipt", "emerald"), ("dropship", "purchase", "amber"), ("returns", "inventory", "emerald"))):
-            self.first_rows[key] = FirstRecordRow(tokens, MODULES[key], icon, accent, lambda k=key: self.open_first(k), last=i == 6)
-            panel.addWidget(self.first_rows[key])
-        col.addWidget(self.first_panel)
         col.addStretch(1)
         self.home.setWidget(canvas)
         self.stack.addWidget(self.home)
         self._columns: int | None = None
-        self._layout_cards(3)
+        self._layout_cards(1000)
 
     #  details 
     def _build_details(self, tokens: Tokens, api: ApiClient | None, runner: TaskRunner | None) -> None:
@@ -456,21 +371,20 @@ class CardsDashboardPage(QWidget, Themed):
             card.clicked.connect(lambda _=False, key=card.key: self.open_detail(key))
 
     #  layout 
-    def _layout_cards(self, columns: int) -> None:
+    def _layout_cards(self, width: int) -> None:
+        columns = next(n for start, n in COLUMNS_FROM if width >= start)
         if columns == self._columns:
             return
         self._columns = columns
-        while self.grid.count():
-            self.grid.takeAt(0)
         for i, card in enumerate(self.cards):
             self.grid.addWidget(card, i // columns, i % columns)
-        for c in range(6):
+        for c in range(COLUMNS_FROM[0][1]):
             self.grid.setColumnStretch(c, 1 if c < columns else 0)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         w = self.width()
-        self._layout_cards(next(columns for width, columns in COLUMNS_FROM if w >= width))
+        self._layout_cards(w)
         self.kpis.fit(w)
 
     #  navigation 
@@ -480,11 +394,11 @@ class CardsDashboardPage(QWidget, Themed):
             return "home"
         return next(key for key, page in self.details.items() if page is self.detail_stack.currentWidget())
 
-    def open_detail(self, key: str, *, reference: str = "", group: str = ANY) -> None:
-        """The full list; or, asked from this page, one record of it or one of its groups. That choice ends when the list is opened again."""
+    def open_detail(self, key: str, *, group: str = ANY) -> None:
+        """The full list; or, asked by a key figure, one of its groups. That choice ends when the list is opened again."""
         page = self.details[key]
-        if reference or group != ANY:
-            page.filters.preset(reference, group)
+        if group != ANY:
+            page.filters.preset(group)
         else:
             page.filters.drop_preset()
         fade = CrossFade.over(self.stack) if self.current_view != key else None
@@ -502,14 +416,8 @@ class CardsDashboardPage(QWidget, Themed):
         if fade is not None:
             fade.begin()
         self.view_changed.emit("home")
-        self.reload_counts()
-
-    def open_first(self, key: str) -> bool:
-        record = self._first_of(key)
-        if record is None or not self.first_rows[key].button.isEnabled():
-            return False
-        checked = validate_record_link(record.link, record.id, self._overview.link.base, record.model)
-        return bool(self._opener(checked)) if checked is not None else False
+        if not self.refresh_button.busy:                         # its answers are already on the way
+            self.reload_counts()
 
     #  live counts 
     @property
@@ -524,11 +432,14 @@ class CardsDashboardPage(QWidget, Themed):
         self._closed = True
         self._generation += 1
         self._clock.stop()
+        self.freshness.stop()
         self.refresh_button.finish(ok=False)
         for page in self.details.values():
             page.invalidate()
 
     def _refresh_clicked(self) -> None:
+        if self.refresh_button.busy:                             # one refresh at a time; more clicks would only start the same reading again
+            return
         self.reload_counts()                                     # the stored data at once; a new sync follows when the service allows it
         self.sync_requested.emit()
 
@@ -543,7 +454,7 @@ class CardsDashboardPage(QWidget, Themed):
         self._show_date()
         for card in self.cards:
             card.set_loading()
-        self.action.show_loading()
+        self.kpis.show_loading()
         self._count({card.key for card in self.cards}, quiet=False)
 
     def refresh_areas(self, areas: Iterable[str]) -> None:
@@ -556,6 +467,9 @@ class CardsDashboardPage(QWidget, Themed):
             self._refresh_quietly(set(self.details))
         elif page is not None and page.section.outdated:
             page.section.refresh_quietly()
+        self._missed |= self._broken                             # the service answers again: whatever failed before is read without waiting for a click
+        if self._complete and self._waiting <= 0 and self._outdated():
+            self._missed.add(OVERVIEW)
         self._count_missed()
 
     def _refresh_quietly(self, keys: set[str]) -> None:
@@ -564,78 +478,82 @@ class CardsDashboardPage(QWidget, Themed):
         for key in keys:
             section = self.details[key].section
             section.refresh_quietly() if key == self.current_view else section.mark_outdated()
-        self._missed |= keys
-        self._count_missed()
+        if self._waiting <= 0 or self._round_beat < self._beat:          # otherwise the running round already reads what the last sync answer announced
+            self._missed |= keys
+            self._count_missed()
 
     def _count_missed(self) -> None:
         if self._missed and self._waiting <= 0 and self.connected:
             keys, self._missed = self._missed, set()
             self._count(keys, quiet=True)
 
+    #  one round: the overview answers for everything; only when it cannot be read, the lists are asked one by one, so that one of them does not hide the others
     def _count(self, keys: set[str], quiet: bool) -> None:
         self._generation += 1
         generation = self._generation
-        keys = keys | {OVERVIEW}                                 # its figures are made of all lists, so they follow every change
-        self._quiet, self._waiting = quiet, len(keys)
-        if len(keys) == len(self.cards) + 1:
-            self._counted_at = time.monotonic()
-        for card, fetch in ((self.nem_card, self._api.list_nem_delays), (self.backorder_card, self._api.list_backorders), (self.ready_card, self._api.list_incoming_qc_ready),
-                            (self.aging_card, self._api.list_incoming_qc_aging), (self.gr_card, self._api.list_gr_pending),
-                            (self.dropship_card, self._api.list_dropship_delayed), (self.returns_card, self._api.list_material_returns)):
-            if card.key not in keys:
-                continue
-            self._runner.submit(lambda fetch=fetch: fetch(page=1, page_size=1),
-                                lambda data, card=card: self._counted(generation, card, data),
-                                lambda exc, card=card: self._failed(generation, card, exc))
+        self._keys, self._quiet, self._waiting, self._round_beat, self._counted_at = keys, quiet, 1, self._beat, time.monotonic()
+        self._status_at_start, self._whole = self._sync_status, False
         self._runner.submit(self._api.get_overview, lambda data: self._overview_arrived(generation, data), lambda exc: self._overview_failed(generation, exc))
+        self._show_sync()
 
-    #  the overview: key figures, urgent records and the next record of each list
     def _overview_arrived(self, generation: int, data: Overview) -> None:
         if generation != self._generation:
             return
-        self._overview = data
-        self._broken.discard(OVERVIEW)
+        self._complete, self._from_lists, self._read_versions = True, False, data.versions
+        times = [data.confirmed_at, *(x.as_of for x in data.lists if parse_utc(x.as_of) is not None)]
+        self._good_until = None if parse_utc(data.confirmed_at) is None else min(times)          # never newer than the oldest list
+        self._broken.clear()
+        self.status.hide()
         self.kpis.show_overview(data)
-        self.action.show_overview(data)
-        self._show_first_rows()
+        for card in self.cards:
+            self._show_card(card, data.cards[card.key])
         self._answered()
 
     def _overview_failed(self, generation: int, exc: BaseException) -> None:
         if self._ended(exc) or generation != self._generation:
             return
-        if self._quiet:
+        if self._quiet:                                          # the figures on screen stay; they are read again at the next occasion
             self._missed.add(OVERVIEW)
         else:
             self._broken.add(OVERVIEW)
-            self._overview = None
+            self._complete = self._from_lists = False
+            self._read_versions = self._good_until = None
             self.kpis.show_failure()
-            self.action.show_failure(exc.message if isinstance(exc, ApiError) else "Something went wrong.")
-            self._show_first_rows()
+        # a reading list by list is only worth something as a whole: it is repeated as a whole while it is incomplete, and when the stored data has changed
+        self._whole = not self._complete or (self._from_lists and self._outdated())
+        cards = [card for card in self.cards if self._whole or card.key in self._keys]
+        self._waiting += len(cards)
+        if self._whole:
+            self._read_lists = {}
+        if isinstance(exc, (ConnectionFailed, PermissionDenied)):        # seven more requests would get the same answer
+            for card in cards:
+                self._failed(generation, card, exc)
+        else:
+            self._ask_lists(generation, cards)
         self._answered()
 
-    def _first_of(self, key: str) -> OverviewRecord | None:
-        return self._overview.list_of(key).first if self._overview is not None else None
-
-    def _show_first_rows(self, keys: Iterable[str] | None = None) -> None:
-        for key in self.first_rows if keys is None else keys:
-            row, record = self.first_rows[key], self._first_of(key)
-            if key in self._broken or OVERVIEW in self._broken:
-                row.show_state("Not available")
-            elif key in self._states:                            # what the list itself says about being empty
-                row.show_state(self._states[key])
-            elif self._overview is None:
-                row.show_state(DASH)
-            elif record is None:
-                found = self._overview.list_of(key)
-                row.show_state(IN_ACTION if found.total else LINKS_NOT_SYNCED if found.problem == LIST_NOT_SYNCED else "Nothing waiting")
-            else:
-                row.show_record(record.number or "No number", record.company or DASH, record.supplier or ("" if key == "returns" else "No supplier"),
-                                self._measure(record), record.link is not None)
+    def _ask_lists(self, generation: int, cards: list[DashboardCard]) -> None:
+        fetch = {"nem": self._api.list_nem_delays, "backorder": self._api.list_backorders, "ready": self._api.list_incoming_qc_ready, "aging": self._api.list_incoming_qc_aging,
+                 "gr": self._api.list_gr_pending, "dropship": self._api.list_dropship_delayed, "returns": self._api.list_material_returns}
+        for card in cards:
+            self._runner.submit(lambda ask=fetch[card.key]: ask(page=1, page_size=1), lambda data, card=card: self._counted(generation, card, data),
+                                lambda exc, card=card: self._failed(generation, card, exc))
 
     def _counted(self, generation: int, card: DashboardCard, data) -> None:
         if generation != self._generation:
             return
-        if card is self.ready_card:
+        self._show_card(card, data)
+        if self._whole:
+            self._read_lists[card.key] = data.as_of
+        self._broken.discard(card.key)
+        if not self._broken - {OVERVIEW}:
+            self.status.hide()
+        self._answered()
+
+    def _show_card(self, card: DashboardCard, data) -> None:             # CardFigures, or the answer of the card's own list
+        if data.as_of is None and not data.total and card in (self.nem_card, self.ready_card, self.gr_card):
+            card.set_never_read("Run the receipt sync")
+        elif card is self.ready_card:
             hidden = data.unverified_total
             card.set_count(data.total, f"Over 48 h · {hidden:,} unverified" if hidden else "Ready over 48 hours", urgent=data.total > 0)
             if hidden and not data.total:
@@ -652,7 +570,9 @@ class CardsDashboardPage(QWidget, Themed):
             self._count_returns(data)
         else:
             card.set_count(data.total, BACKORDER_CAPTION if card is self.backorder_card else None)
-        self._arrived(card, data)
+        self._as_of[card.key] = data.as_of
+        partial = card is self.returns_card and data.problem is not None         # a bare number in the sidebar would look final
+        self.count_changed.emit(card.key, None if partial else card.count)
 
     def _count_dropship(self, data) -> None:
         card = self.dropship_card
@@ -668,7 +588,7 @@ class CardsDashboardPage(QWidget, Themed):
         unreadable = f" · {data.unreadable:,} unreadable" if data.unreadable else ""
         words = lambda total, check: (f"{total:,}" if check == RETURNS_OK else f"{total:,} so far" if total
                                       else "not synced yet" if check == RETURNS_NOT_SYNCED else "type not confirmed")
-        card, state = self.returns_card, self._receipt_state(self.returns_card, data)
+        card, state = self.returns_card, {None: None, RETURNS_NOT_SYNCED: LINKS_NOT_SYNCED}.get(data.problem, RETURNS_NOT_CONFIRMED)
         card.set_count(data.total if state is None else data.total or None,
                        f"NEI {words(data.nei_total, data.nei_check)} · NEM {words(data.nem_total, data.nem_check)}{unreadable}")
         if state is not None:                                    # a count that may not be complete must not look final or "all clear"
@@ -690,38 +610,6 @@ class CardsDashboardPage(QWidget, Themed):
         if state != NOT_RECORDED:
             card.chip.set_state("info" if state == NOT_SYNCED else "overdue", state)
 
-    @staticmethod
-    def _measure(record: OverviewRecord) -> str:
-        age = UNKNOWN_AGE if record.age_seconds is None else duration_text(record.age_seconds)
-        if record.delay_count is not None:                       # two separate figures: Odoo's own count, and the age since the order was created
-            return f"Delay Count {record.delay_count:,}  ·  Order age {age[:1].lower() + age[1:]}"
-        if record.age_from == STAGE_ENTRY:
-            return f"{age} in {record.status}" + ("" if record.verified else " (Unverified)")
-        return age + {READY_SINCE: " in Ready (verified)", SCHEDULED: " overdue"}.get(record.age_from, " pending")
-
-    def _arrived(self, card: DashboardCard, data) -> None:
-        self._as_of[card.key] = data.as_of
-        partial = card is self.returns_card and data.problem is not None         # a bare number in the sidebar would look final
-        self.count_changed.emit(card.key, None if partial else card.count)
-        if data.items:
-            self._states.pop(card.key, None)
-        else:
-            self._states[card.key] = (sync_state(data.sync)[0] if card is self.aging_card else self._receipt_state(card, data)) or "Nothing waiting"
-        self._broken.discard(card.key)
-        if not self._broken:
-            self.status.hide()
-        self._show_first_rows([card.key])
-        self._answered()
-
-    def _receipt_state(self, card: DashboardCard, data) -> str | None:       # why an empty list may not mean "nothing waiting"
-        if card is self.returns_card:
-            return {None: None, RETURNS_NOT_SYNCED: LINKS_NOT_SYNCED}.get(data.problem, RETURNS_NOT_CONFIRMED)
-        if card not in (self.backorder_card, self.dropship_card):
-            return None
-        if not data.synced:
-            return LINKS_NOT_SYNCED
-        return DROPSHIP_SYNC_FAILED if card is self.dropship_card and data.last_failed else None
-
     def _ended(self, exc: BaseException) -> bool:
         """Only the first refused request says that the session has ended, so it counts even when it belongs to an earlier round."""
         if not isinstance(exc, SessionExpired):
@@ -739,58 +627,71 @@ class CardsDashboardPage(QWidget, Themed):
             return
         self._broken.add(card.key)
         self._as_of.pop(card.key, None)
-        self._show_first_rows([card.key])
         card.set_count(None, RETURNS_CAPTION if card is self.returns_card else None)      # no company counts next to a dash
         self.count_changed.emit(card.key, None)
         self.status.setText("Error: " + (exc.message if isinstance(exc, ApiError) else "Something went wrong.")
-                            + " The affected card shows a dash. Use Refresh to try again.")
+                            + " The affected card shows a dash. Use Refresh to try again; the dashboard also tries again by itself.")
         self.status.show()
         self._answered()
 
     def _answered(self) -> None:
         self._waiting -= 1
+        if self._waiting <= 0 and self._whole and not self._unread():        # all seven lists answered in this one round: that is a complete reading as well
+            self._complete, self._from_lists, self._good_until = True, True, min(self._read_lists.values())
+            self._read_versions = self._status_at_start.versions if self._status_at_start is not None else None
+        if self._waiting <= 0 and not self._broken and not self._missed:
+            self.freshness.show_refreshed(utc_now())
+        if self._waiting <= 0:
+            again = self._complete and self._round_beat < self._beat and self._outdated()     # a sync answer overtook this round
+            if again:
+                self._missed.add(OVERVIEW)
+            if not self._quiet:
+                self.refresh_button.finish(ok=not self._broken)
+            if again or not self._quiet:
+                self._count_missed()
         self._show_sync()
-        if self._waiting <= 0 and not self._quiet:
-            self.refresh_button.finish(ok=not self._broken)
-            self._count_missed()
 
     #  date and synchronisation 
     def _show_date(self) -> None:
         self.date_label.setText(long_date(date.today()))
 
     def show_sync(self, status: SyncStatus | None) -> None:
-        """What the service reports about the sync. The time also moves on when a sync found nothing new and no card had to be read again."""
-        if status is not None:
-            self._last_sync = status.last_success
-        if status is None or status.state != SYNCING:            # while a new attempt runs, a problem stays visible until it is solved
-            words, role, _icon = look_of(status)
-            self._sync_problem = (words, role) if role in PROBLEMS or (status is not None and status.state == NEVER_READ) else None
+        """What the service reports about the sync. The time also moves on when a sync found nothing new and nothing had to be read again."""
+        self._sync_status, self._sync_asked = status, True
+        self._beat += status is not None
         self._show_sync()
 
+    def _outdated(self) -> bool:                                 # the service has stored something since the figures on screen were read, or may have
+        return self._sync_status is not None and self._complete and self._read_versions != self._sync_status.versions
+
+    def _unread(self) -> tuple[DashboardCard, ...]:              # the cards whose list did not answer with a time in the latest round
+        return tuple(card for card in self.cards if parse_utc(self._read_lists.get(card.key)) is None)
+
     def _show_sync(self) -> None:
-        known = {card: self._as_of[card.key] for card in self.cards if card.key in self._as_of}
-        times = [t for t in known.values() if parse_utc(t) is not None]
-        if not known:
-            self.sync_label.setText("Last synchronised: not known yet")
-        elif len(times) < len(known):
-            self.sync_label.setText("Not fully synchronised yet")
+        """The time belongs to the figures on screen. A newer sync only counts for them while the stored data is still what they were read from."""
+        status, reported = self._sync_status, self._sync_status.last_success if self._sync_status is not None else None
+        asked, missing = self._sync_asked, ()
+        if self._complete:
+            if status is not None and not self._outdated():
+                self._good_until = max((t for t in (self._good_until, reported) if parse_utc(t) is not None), default=None)      # one fixed format: text order is time order
+            last = self._good_until
+        elif not self.loaded:
+            last = reported                                              # nothing was asked for yet
+        elif self._waiting > 0:
+            status, last, asked = None, reported, False                  # the first figures, or the lists one by one, are still on their way
         else:
-            newest = max(min(times), self._last_sync) if parse_utc(self._last_sync) is not None else min(times)      # same fixed format: text order is time order
-            self.sync_label.setText(f"Last synchronised {stamp_ist(newest)}")
-        problem = self._sync_problem
-        if problem is not None:
-            self.sync_label.setText(f"{problem[0]}  ·  {self.sync_label.text()}" if times else problem[0])
-        incomplete = bool(known) and len(times) < len(known)
-        self._sync_icon.set_icon("warning", problem[1] if problem is not None and problem[1] in PROBLEMS else "warning")
-        self.sync_line.setVisible(problem is not None or incomplete)             # hidden while everything works
-        self.sync_label.setToolTip("\n".join(f"{card.title_label.text()}: {stamp_ist(t) or 'never'}" for card, t in known.items()))
+            last, missing = None, tuple(MODULES[card.key] for card in self._unread())
+        if status is not None and parse_utc(reported) is None:
+            last = reported                                              # never complete, or not readable: no other time may stand in for it
+        self.freshness.show_status(status, last, asked=asked, any_read=any(parse_utc(t) is not None for t in self._as_of.values()),
+                                   behind=self._outdated() and self._waiting <= 0, missing=missing)
+        times = [f"{card.title_label.text()}: {(stamp_ist(self._as_of[card.key]) or 'never synchronised') if card.key in self._as_of else 'not read'}" for card in self.cards]
+        self.freshness.setToolTip("\n".join([*(times if self._as_of or self._complete or missing else ()), limits().words()]))
 
     def _restyle(self) -> None:
         t = self.tokens
         self.home.setStyleSheet(f"QScrollArea#cards_home {{ background: {t['bg']}; border: none; }} "
-                                f"QWidget#cards_canvas, QWidget#cards_content {{ background: {t['bg']}; }} "
-                                f"QFrame#first_records {{ background: {t['surface']}; border: {t['border_width']}px solid {t['border']}; "
-                                f"border-radius: {t['radius_lg']}px; }}")
+                                f"QWidget#cards_canvas, QWidget#cards_content {{ background: {t['bg']}; }}")
         self.detail_host.setStyleSheet(
             f"QWidget#detail_host {{ background: {t['bg']}; }} "
             f"QPushButton#back_button {{ background: transparent; color: {t['accent']}; border: {t['border_width']}px solid transparent; padding: 0 {t['space_2']}px; }} "
@@ -798,10 +699,8 @@ class CardsDashboardPage(QWidget, Themed):
             f"QPushButton#back_button:focus {{ border: {t['focus_width']}px solid {t['focus']}; }}")
         css = lambda role, size, weight="weight_regular": f"color: {t[role]}; font-size: {t[size]}pt; font-weight: {t[weight]}; background: transparent;"
         self.welcome_label.setStyleSheet(css("text_secondary", "font_body", "weight_medium"))
-        self.first_title.setStyleSheet(css("text", "font_subtitle", "weight_semibold"))
-        for label in (self.note_label, self.first_note, self.trail):
+        for label in (self.note_label, self.trail):
             label.setStyleSheet(css("text_muted", "font_body" if label is self.note_label else "font_caption"))
-        for label in (self.date_label, self.sync_label):
-            label.setStyleSheet(css("text_secondary", "font_body"))
+        self.date_label.setStyleSheet(css("text_secondary", "font_body"))
         self.status.setStyleSheet(f"color: {t['overdue']}; background: {t['overdue_soft']}; border: {t['border_width']}px solid {t['overdue_border']}; "
                                   f"border-radius: {t['radius_md']}px; padding: 8px 12px; font-size: {t['font_body']}pt;")

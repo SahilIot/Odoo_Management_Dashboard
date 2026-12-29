@@ -76,9 +76,9 @@ class FilterBar(QWidget, Themed):
         self._set()
         self.search.setFocus()
 
-    def preset(self, text: str = "", group: str = ANY) -> None:
-        """One record, or one of the section's lists, that another page points to; every other choice is cleared so that nothing hides it."""
-        self._set(text, group)
+    def preset(self, group: str) -> None:
+        """One of the section's lists that a key figure points to; every other choice is cleared so that nothing hides it."""
+        self._set(group)
         self._preset = self.view()
 
     def drop_preset(self) -> None:                       # the whole list again, unless the reader has chosen something since
@@ -86,9 +86,9 @@ class FilterBar(QWidget, Themed):
             self._set()
         self._preset = None
 
-    def _set(self, text: str = "", group: str = ANY) -> None:
+    def _set(self, group: str = ANY) -> None:
         self._quiet = True
-        self.search.setText(text)
+        self.search.clear()
         for box in (self.company, self.status, self.dates, self.order):
             if box is not None:
                 box.setCurrentIndex(0)

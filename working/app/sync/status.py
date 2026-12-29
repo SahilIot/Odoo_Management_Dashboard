@@ -2,9 +2,10 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 from app.models.sync import (MODE_FULL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL, STATUS_RUNNING, STATUS_SUCCESS, SyncLease, SyncRun, SyncState)
+from app.models.tracking import READY_STATE, PickingReadyTracking
 from app.sync.autosync_settings import AutoSyncSettings
 from app.sync.lease import db_now
 from app.sync.service import AUTOMATIC, BACKFILL, FULL_READ_OFF, KIND, KIND_BACKFILL, KIND_OPEN_RECEIPTS, ORIGIN, SCOPE, backfill_of
@@ -124,36 +125,50 @@ def _live_run(session: Session) -> SyncRun | None:
                           .where(SyncRun.source_environment == SOURCE_TEST, SyncRun.status == STATUS_RUNNING, SyncRun.model.in_(MODELS),
                                  SyncLease.expires_at > db_now(session)).order_by(SyncRun.id.desc()).limit(1))
 
-def _version(session: Session, models: tuple[str, ...]) -> int:
-    out = 0
-    for model in models:
-        done = (*_all_of(model), SyncRun.status != STATUS_RUNNING)
-        changed = session.scalar(select(func.max(SyncRun.id)).where(*done, (SyncRun.records_inserted + SyncRun.records_updated) > 0)) or 0
-        bad = session.scalar(select(func.max(SyncRun.id)).where(*done, SyncRun.status != STATUS_SUCCESS)) or 0
-        # the first success after a failure completes what the failed run had already stored
-        repaired = session.scalar(select(func.min(SyncRun.id)).where(*done, SyncRun.status == STATUS_SUCCESS, SyncRun.id > bad)) or 0 if bad else 0
-        out += changed + repaired
+def _version(session: Session, model: str) -> int:
+    """The newest run of this model that may have changed what is shown. It only grows, and polls without a change do not move it."""
+    done = (*_all_of(model), SyncRun.status != STATUS_RUNNING)
+    newest_of = lambda *where: session.scalar(select(func.max(SyncRun.id)).where(*done, *where)) or 0
+    first_of = lambda *where: session.scalar(select(func.min(SyncRun.id)).where(*done, *where)) or 0
+    changed = newest_of(or_((SyncRun.records_inserted + SyncRun.records_updated) > 0,
+                            SyncRun.reconcile_report["removed"].as_integer() > 0,                      # records removed with an approval
+                            and_(SyncRun.status == STATUS_SUCCESS, _kind() == KIND_BACKFILL)))         # an added type now counts as read, even with no order
+    good, bad = newest_of(SyncRun.status == STATUS_SUCCESS), newest_of(SyncRun.status != STATUS_SUCCESS)
+    # the run with which the syncs began to fail, or to work (again): the cards say so
+    turned = first_of(SyncRun.status != STATUS_SUCCESS, SyncRun.id > good) if bad > good else first_of(SyncRun.status == STATUS_SUCCESS, SyncRun.id > bad)
+    return max(changed, turned)
+
+def _history_read(session: Session) -> int:              # the status history of a Ready receipt can be read later than the receipt, which itself stays unchanged
+    T = PickingReadyTracking
+    return int(session.scalar(select(func.sum(T.history_checked_message_id)).where(T.source_environment == SOURCE_TEST, T.last_state == READY_STATE)) or 0)
+
+def versions(session: Session) -> dict[str, int]:
+    """Area -> a number that changes whenever something the dashboard shows of it may have changed. Only equality means anything."""
+    out = {area: sum(_version(session, model) for model in models) for area, models in AREAS.items()}
+    out[RECEIPTS] = (out[RECEIPTS] << 40) + _history_read(session) % (1 << 40)                         # side by side, so that one cannot hide the other
     return out
+
+def last_success(session: Session) -> datetime | None:   # of the area that is furthest behind; None until every one was read completely once
+    done = [s.last_success_at if s is not None else None for s in (session.get(SyncState, (SOURCE_TEST, m), populate_existing=True) for m in MODELS)]
+    return None if any(d is None for d in done) else min(done)
 
 def _area_of(model: str) -> str:
     return next(area for area, models in AREAS.items() if model in models)
 
 def summary(session: Session, settings: AutoSyncSettings, now: datetime, *, since: datetime | None = None) -> SyncStatus:
-    states = {m: session.get(SyncState, (SOURCE_TEST, m), populate_existing=True) for m in MODELS}
-    done = [s.last_success_at if s is not None else None for s in states.values()]
-    last_success = None if any(d is None for d in done) else min(done)
+    oldest_success = last_success(session)
     finished = {m: newest(session, m) for m in MODELS}
     bad = [r for r in finished.values() if r is not None and r.status != STATUS_SUCCESS and r.error_code != STOPPED]
     problem = max(bad, key=lambda r: r.id, default=None)
     run = _live_run(session)
     blocked = blocked_by(session, since) if settings.ready else None
     automatic = settings.ready and blocked is None
-    stale = automatic and (last_success is None or now - last_success > settings.stale_after)
+    stale = automatic and (oldest_success is None or now - oldest_success > settings.stale_after)
     if run is not None:
         state = SYNCING
     elif problem is not None:
         state = PARTIAL if problem.status == STATUS_PARTIAL else FAILED
-    elif last_success is None:
+    elif oldest_success is None:
         state = NOT_SYNCED
     else:
         state = STALE if stale else SYNCED
@@ -173,9 +188,9 @@ def summary(session: Session, settings: AutoSyncSettings, now: datetime, *, sinc
     note = settings.problem if settings.enabled and settings.problem else None if settings.enabled else "Automatic sync is switched off."
     if blocked is not None:
         note = MESSAGES.get(blocked, OTHER_MESSAGE) + " Automatic sync has stopped until the backend is restarted with a corrected configuration."
-    return SyncStatus(state=state, automatic=automatic, note=note, last_success_at=last_success, next_at=next_at,
+    return SyncStatus(state=state, automatic=automatic, note=note, last_success_at=oldest_success, next_at=next_at,
                       running=_area_of(run.model) if run is not None else None, seen=run.records_seen if run is not None else 0, expected=expected,
-                      inserted=recent[0], updated=recent[1], stale=stale, versions={a: _version(session, m) for a, m in AREAS.items()},
+                      inserted=recent[0], updated=recent[1], stale=stale, versions=versions(session),
                       error=None if problem is None else MESSAGES.get(problem.error_code or "limit", OTHER_MESSAGE))
 
 def _last_poll(session: Session) -> tuple[int, int]:

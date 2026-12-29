@@ -75,6 +75,9 @@ def load(session: Session, scope: DepartmentScope) -> MaterialReturnList:
     rows, cut = receipt_cache.stream_rows(session, scope, receipt_cache.PICKING, receipt_cache.MAX_PICKINGS,
                                           where=(func.coalesce(OdooRecord.data["state"].as_string(), "").not_in(CLOSED_STATES),
                                                  OdooRecord.data["picking_type_id"][1].as_string().in_(MATERIAL_RETURN_COMPANIES)))
+    return build(rows, cut, session, scope)
+
+def build(rows, cut: bool, session: Session, scope: DepartmentScope) -> MaterialReturnList:
     found = [o for o in (to_return(r) for r in rows) if o is not None]
     found.sort(key=lambda o: (o.created is None, rules.as_utc(o.created or datetime.min), o.id))     # oldest first, then by id
     return MaterialReturnList(tuple(found), cut, receipt_cache.receipt_as_of(session, scope), type_checks(session, scope))
@@ -82,13 +85,24 @@ def load(session: Session, scope: DepartmentScope) -> MaterialReturnList:
 def get_material_return_cache(request: Request) -> ReceiptListCache:
     return app_cache(request, "purchase_material_return_cache", load)
 
+def pending(found: ReceiptList, now: datetime) -> list[MaterialReturn]:
+    return [o for o in found.receipts if is_readable(o) and age_of(o, now) > MIN_AGE]
+
+def company_totals(late: list[MaterialReturn]) -> dict[str, int]:
+    return {c: sum(1 for o in late if o.company == c) for c in MATERIAL_RETURN_COMPANIES.values()}
+
+def unreadable(found: ReceiptList, company: str | None = None) -> int:
+    return sum(1 for o in found.receipts if not is_readable(o) and company in (None, o.company))
+
+def checks_of(found: ReceiptList) -> dict[str, str]:
+    return {c: getattr(found, "checks", {}).get(c, NOT_SYNCED) for c in MATERIAL_RETURN_COMPANIES.values()}
+
 def listing(cache: ReceiptListCache, session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
             company: str | None = None) -> MaterialReturnPage:
     found = cache.get(session, scope, now)
-    late = [o for o in found.receipts if is_readable(o) and age_of(o, now) > MIN_AGE]
+    late = pending(found, now)
     mine = [o for o in late if company in (None, o.company)]
     start = (page - 1) * page_size
     return MaterialReturnPage(items=tuple(mine[start:start + page_size]), total=len(mine),
-                              company_totals={c: sum(1 for o in late if o.company == c) for c in MATERIAL_RETURN_COMPANIES.values()},
-                              unreadable=sum(1 for o in found.receipts if not is_readable(o) and company in (None, o.company)),
-                              truncated=found.truncated, as_of=found.as_of, checks={c: getattr(found, "checks", {}).get(c, NOT_SYNCED) for c in MATERIAL_RETURN_COMPANIES.values()})
+                              company_totals=company_totals(late), unreadable=unreadable(found, company),
+                              truncated=found.truncated, as_of=found.as_of, checks=checks_of(found))

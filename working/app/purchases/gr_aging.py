@@ -65,6 +65,9 @@ def load(session: Session, scope: DepartmentScope) -> ReceiptList:
     # The database drops rows that are not pending; ``to_gr`` below still decides.
     rows, cut = receipt_cache.stream_rows(session, scope, receipt_cache.PICKING, receipt_cache.MAX_PICKINGS,
                                           where=(OdooRecord.data["state"].as_string().in_(PENDING_STATES),))
+    return build(rows, cut, session, scope)
+
+def build(rows, cut: bool, session: Session, scope: DepartmentScope) -> ReceiptList:
     found = [g for g in (to_gr(r) for r in rows) if g is not None]
     found.sort(key=lambda r: (r.created, r.id))                                  # oldest first, then by id
     return ReceiptList(tuple(found), cut, receipt_cache.receipt_as_of(session, scope))
@@ -72,9 +75,12 @@ def load(session: Session, scope: DepartmentScope) -> ReceiptList:
 def get_gr_cache(request: Request) -> ReceiptListCache:
     return app_cache(request, "purchase_gr_cache", load)
 
+def pending(found: ReceiptList, now: datetime, company: str | None = None) -> list[GrEntry]:
+    return [r for r in found.receipts if age_of(r, now) >= MIN_AGE and company in (None, r.company)]
+
 def listing(cache: ReceiptListCache, session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
             company: str | None = None) -> GrPage:
     found = cache.get(session, scope, now)
-    eligible = [r for r in found.receipts if age_of(r, now) >= MIN_AGE and company in (None, r.company)]
+    eligible = pending(found, now, company)
     start = (page - 1) * page_size
     return GrPage(tuple(eligible[start:start + page_size]), len(eligible), found.truncated, found.as_of)

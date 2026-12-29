@@ -46,6 +46,8 @@ def to_backorder(row) -> Backorder | None:
     d = row.data if isinstance(row.data, dict) else {}
     original, company = rules.relation_pair(d.get(LINK)), company_of(rules.relation_pair(d.get("picking_type_id")))
     state, created = d.get("state"), rules.parse_odoo_datetime(d.get("create_date"))
+    if d.get("picking_type_code") != "incoming":
+        return None
     if original is None or original[0] == row.odoo_id or company is None or created is None:
         return None
     if not isinstance(state, str) or not state or state in CLOSED_STATES:
@@ -70,6 +72,9 @@ def load(session: Session, scope: DepartmentScope) -> BackorderList:
     rows, cut = receipt_cache.stream_rows(session, scope, receipt_cache.PICKING, receipt_cache.MAX_PICKINGS,
                                           where=(OdooRecord.data["state"].as_string().not_in(CLOSED_STATES),
                                                  OdooRecord.data["picking_type_code"].as_string() == "incoming"))
+    return build(rows, cut, session, scope)
+
+def build(rows, cut: bool, session: Session, scope: DepartmentScope) -> BackorderList:
     found = [b for b in (to_backorder(r) for r in rows) if b is not None]
     found.sort(key=lambda b: (b.created, b.id))                                  # oldest first, then by id
     return BackorderList(tuple(found), cut, receipt_cache.receipt_as_of(session, scope), links_synced(session, scope))
@@ -77,9 +82,12 @@ def load(session: Session, scope: DepartmentScope) -> BackorderList:
 def get_backorder_cache(request: Request) -> ReceiptListCache:
     return app_cache(request, "purchase_backorder_cache", load)
 
+def pending(found: ReceiptList, now: datetime, company: str | None = None) -> list[Backorder]:
+    return [b for b in found.receipts if age_of(b, now) >= MIN_AGE and company in (None, b.company)]
+
 def listing(cache: ReceiptListCache, session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
             company: str | None = None) -> BackorderPage:
     found = cache.get(session, scope, now)
-    eligible = [b for b in found.receipts if age_of(b, now) >= MIN_AGE and company in (None, b.company)]
+    eligible = pending(found, now, company)
     start = (page - 1) * page_size
     return BackorderPage(tuple(eligible[start:start + page_size]), len(eligible), found.truncated, found.as_of, getattr(found, "synced", False))

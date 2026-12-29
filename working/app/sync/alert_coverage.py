@@ -23,10 +23,18 @@ def record(session: Session, run_id: int) -> None:
     run = session.get(SyncRun, run_id)
     run.reconcile_report = {**(run.reconcile_report or {}), KEY: list(COMPANIES)}
 
-def statuses(session: Session) -> tuple[CompanySync, ...]:
-    runs = session.execute(select(SyncRun.model, SyncRun.status, SyncRun.reconcile_report[KEY]).where(
+def _runs():
+    return select(SyncRun.model, SyncRun.status, SyncRun.reconcile_report[KEY]).where(
         SyncRun.source_environment == SOURCE_TEST, SyncRun.model.in_(QUALITY_MODELS), SyncRun.status != STATUS_RUNNING)
-        .order_by(SyncRun.id)).all()
+
+def statuses(session: Session) -> tuple[CompanySync, ...]:
+    # The run history grows every minute. Usually its newest success covers every company, and then only what failed after it matters.
+    newest = session.execute(select(SyncRun.id, SyncRun.reconcile_report[KEY]).where(SyncRun.source_environment == SOURCE_TEST, SyncRun.model == ALERT,
+                                                                                      SyncRun.status == STATUS_SUCCESS).order_by(SyncRun.id.desc()).limit(1)).first()
+    if newest is not None and isinstance(newest[1], list) and all(c in newest[1] for c in COMPANIES):
+        failed = session.execute(_runs().where(SyncRun.id > newest[0], SyncRun.status != STATUS_SUCCESS).limit(1)).first() is not None
+        return tuple(CompanySync(c, YES, failed) for c in COMPANIES)
+    runs = session.execute(_runs().order_by(SyncRun.id)).all()
     covered, unrecorded, last_failed = set(), False, False
     for model, status, companies in runs:
         if status != STATUS_SUCCESS:

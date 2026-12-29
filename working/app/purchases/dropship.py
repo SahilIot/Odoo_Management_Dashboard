@@ -75,6 +75,9 @@ def load(session: Session, scope: DepartmentScope) -> DropshipList:
     rows, cut = receipt_cache.stream_rows(session, scope, receipt_cache.PICKING, receipt_cache.MAX_PICKINGS,
                                           where=(OdooRecord.data["state"].as_string().not_in(CLOSED_STATES),
                                                  OdooRecord.data["picking_type_code"].as_string() == TYPE_CODE))
+    return build(rows, cut, session, scope)
+
+def build(rows, cut: bool, session: Session, scope: DepartmentScope) -> DropshipList:
     found = [o for o in (to_dropship(r) for r in rows) if o is not None]
     found.sort(key=lambda o: (o.scheduled is None, o.scheduled or datetime.min, o.id))              # longest overdue first, then by id
     return DropshipList(tuple(found), cut, receipt_cache.receipt_as_of(session, scope), links_synced(session, scope, SYNC_FIELD))
@@ -82,14 +85,20 @@ def load(session: Session, scope: DepartmentScope) -> DropshipList:
 def get_dropship_cache(request: Request) -> ReceiptListCache:
     return app_cache(request, "purchase_dropship_cache", load)
 
+def delayed(found: ReceiptList, now: datetime) -> list[Dropship]:                          # longest overdue first
+    return [o for o in found.receipts if o.scheduled is not None and overdue_by(o, now) >= MIN_OVERDUE]
+
+def oldest_seconds(late: list[Dropship], now: datetime) -> int | None:
+    return int(overdue_by(late[0], now).total_seconds()) if late else None
+
 def listing(cache: ReceiptListCache, session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
             company: str | None = None) -> DropshipPage:
     found = cache.get(session, scope, now)
-    mine = found.receipts if company in (None, COMPANY) else ()
-    late = [o for o in mine if o.scheduled is not None and overdue_by(o, now) >= MIN_OVERDUE]
+    mine = found if company in (None, COMPANY) else ReceiptList((), found.truncated, found.as_of)
+    late = delayed(mine, now)
     start = (page - 1) * page_size
     shown = tuple(late[start:start + page_size])
     return DropshipPage(items=shown, products=_products(session, scope, [o.id for o in shown]), total=len(late),
-                        oldest_seconds=int(overdue_by(late[0], now).total_seconds()) if late else None,
-                        undated=sum(1 for o in mine if o.scheduled is None), truncated=found.truncated, as_of=found.as_of,
+                        oldest_seconds=oldest_seconds(late, now),
+                        undated=sum(1 for o in mine.receipts if o.scheduled is None), truncated=found.truncated, as_of=found.as_of,
                         synced=getattr(found, "synced", False), last_failed=last_sync_failed(session, scope))

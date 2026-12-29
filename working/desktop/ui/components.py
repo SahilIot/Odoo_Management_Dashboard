@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Mapping, Sequence
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit, QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit, QPushButton, QSizePolicy, QStyle, QStyleOptionButton, QWidget
 from desktop.ui import motion
 from desktop.ui.fonts import figures
 from desktop.ui.icons import draw_icon, icon_pixmap, themed_icon
@@ -102,6 +102,10 @@ class IconTile(QLabel):
         self.setPixmap(icon_pixmap(self._icon, str(tokens[self._role]), self._icon_size))
         self.update()
 
+    def set_look(self, icon: str, role: str) -> None:
+        self._icon, self._role = icon, role
+        self.set_tokens(self._tokens)
+
     def set_emphasis(self, amount: float) -> None:
         self._emphasis = amount
         self.update()
@@ -119,8 +123,9 @@ class IconTile(QLabel):
         p.end()
 
 class RefreshButton(QPushButton, Themed):
+    IDLE_TEXT, BUSY_TEXT = "Refresh", "Refreshing…"
     def __init__(self, tokens: Tokens, accessible_name: str, parent: QWidget | None = None):
-        super().__init__("Refresh", parent)
+        super().__init__(self.IDLE_TEXT, parent)
         self._init_theme(tokens)
         self.setObjectName("refresh_button")
         self.setAccessibleName(accessible_name)
@@ -137,8 +142,21 @@ class RefreshButton(QPushButton, Themed):
         self._settle.timeout.connect(self._restyle)
         self._restyle()
 
+    def sizeHint(self) -> QSize:  # noqa: N802
+        """Measured for the longer text in both states, the way Qt measures a button with an icon, so nothing beside it moves."""
+        self.ensurePolished()
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = self.BUSY_TEXT
+        text = self.fontMetrics().size(Qt.TextShowMnemonic, self.BUSY_TEXT)
+        content = QSize(text.width() + self.iconSize().width() + 4, max(text.height(), self.iconSize().height()))
+        return self.style().sizeFromContents(QStyle.CT_PushButton, option, content, self)
+
+    minimumSizeHint = sizeHint
+
     def begin(self) -> None:
         self.busy = True
+        self.setText(self.BUSY_TEXT)
         self._settle.stop()
         self._angle = 0
         self._restyle()
@@ -147,6 +165,7 @@ class RefreshButton(QPushButton, Themed):
 
     def finish(self, ok: bool = True) -> None:
         was_busy, self.busy = self.busy, False
+        self.setText(self.IDLE_TEXT)
         self._spin.stop()
         self._restyle()
         if ok and was_busy:

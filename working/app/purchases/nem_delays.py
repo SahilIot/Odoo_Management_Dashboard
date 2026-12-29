@@ -27,6 +27,9 @@ def load(session: Session, scope: DepartmentScope) -> ReceiptList:
     rows, cut = receipt_cache.stream_rows(session, scope, receipt_cache.PICKING, receipt_cache.MAX_PICKINGS,
                                           where=(OdooRecord.data["state"].as_string() == REQUIRED_STATE,
                                                  OdooRecord.data["picking_type_code"].as_string() == "incoming"))
+    return build(rows, cut, session, scope)
+
+def build(rows, cut: bool, session: Session, scope: DepartmentScope) -> ReceiptList:
     found = [rc for rc in (to_receipt(r) for r in rows) if rc is not None and is_listed(rc)]
     found.sort(key=lambda r: (-r.delay_count, r.id))
     return ReceiptList(tuple(found), cut, receipt_cache.receipt_as_of(session, scope))

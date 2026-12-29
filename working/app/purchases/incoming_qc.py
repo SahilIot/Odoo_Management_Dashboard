@@ -58,19 +58,30 @@ def _products(session: Session, scope: DepartmentScope, ids: list[int]) -> dict[
             out[pid[0]].append(product[1])
     return out
 
-def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
-            company: str | None = None, history: str = VERIFIED) -> IncomingPage:
-    if not scope.allows(Department.PURCHASE):
-        return IncomingPage((), 0, 0, None)
-    now = rules.as_utc(now)
+def _views(now: datetime, company: str | None = None) -> dict[str, tuple]:
     T = PickingReadyTracking
     names = [name for name, code in TRACKED_OPERATION_COMPANIES.items() if company in (None, code)]
     ready = (T.source_environment == SOURCE_TEST, T.last_state == READY_STATE, T.ready_since.is_not(None),
              or_(*(c for name in names for c in (T.operation_type == name, T.operation_type.like("%: " + name)))),
              not_removed(receipt_cache.PICKING, T.picking_id))
-    views = {VERIFIED: ready + (T.ready_origin == ORIGIN_SOURCE_HISTORY, T.ready_from_state.in_(WAITING_STATES),
-                                T.ready_since < now - MIN_READY),
-             UNVERIFIED: ready + (T.ready_origin.in_((ORIGIN_BASELINE, ORIGIN_TRANSITION)),)}
+    return {VERIFIED: ready + (T.ready_origin == ORIGIN_SOURCE_HISTORY, T.ready_from_state.in_(WAITING_STATES),
+                               T.ready_since < now - MIN_READY),
+            UNVERIFIED: ready + (T.ready_origin.in_((ORIGIN_BASELINE, ORIGIN_TRANSITION)),)}
+
+def listed_ids(session: Session, scope: DepartmentScope, now: datetime) -> tuple[list[int], int, datetime | None]:
+    """The ids of the verified list, the number of unverified receipts and the time of the data: what the overview needs, without reading any receipt."""
+    if not scope.allows(Department.PURCHASE):
+        return [], 0, None
+    T, views = PickingReadyTracking, _views(rules.as_utc(now))
+    return (list(session.scalars(select(T.picking_id).where(*views[VERIFIED]))),
+            session.scalar(select(func.count()).select_from(T).where(*views[UNVERIFIED])) or 0, receipt_cache.receipt_as_of(session, scope))
+
+def listing(session: Session, scope: DepartmentScope, now: datetime, page: int, page_size: int,
+            company: str | None = None, history: str = VERIFIED) -> IncomingPage:
+    if not scope.allows(Department.PURCHASE):
+        return IncomingPage((), 0, 0, None)
+    now = rules.as_utc(now)
+    T, views = PickingReadyTracking, _views(now, company)
     totals = {key: session.scalar(select(func.count()).select_from(T).where(*where)) or 0 for key, where in views.items()}
     order = (T.ready_since, T.picking_id) if history == VERIFIED else (T.picking_id,)
     rows = list(session.scalars(select(T).where(*views[history]).order_by(*order).limit(page_size).offset((page - 1) * page_size)))

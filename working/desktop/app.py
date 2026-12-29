@@ -2,14 +2,21 @@
 from __future__ import annotations
 import argparse
 import sys
+from datetime import timedelta
 from desktop.api.client import ApiClient
 from desktop.config import DEFAULT_BACKEND_URL, BackendUrlError
+
+OLD_MINUTES, STALE_HOURS = 15, 24                        # the usual limits of the data freshness
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m desktop", description="Odoo Management Dashboard desktop client")
     parser.add_argument("--backend-url", default=DEFAULT_BACKEND_URL,
                         help="loopback backend address only (default: %(default)s)")
     parser.add_argument("--reduce-motion", action="store_true", help="switch every animation off")
+    parser.add_argument("--old-after-minutes", type=int, default=OLD_MINUTES, metavar="MINUTES",
+                        help="without automatic sync: data older than this is 'getting old' (default: %(default)s)")
+    parser.add_argument("--stale-after-hours", type=int, default=STALE_HOURS, metavar="HOURS",
+                        help="without automatic sync: data older than this is 'out of date' (default: %(default)s)")
     return parser.parse_args(argv)
 
 def main(argv: list[str] | None = None) -> int:
@@ -21,7 +28,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     from PySide6.QtWidgets import QApplication
+    from desktop.ui import freshness
 
+    try:
+        freshness.use_limits(freshness.Limits(timedelta(minutes=args.old_after_minutes), timedelta(hours=args.stale_after_hours)))
+    except (ValueError, OverflowError) as exc:
+        print(f"Refused: {exc}", file=sys.stderr)
+        return 2
     from desktop.controller import AppController
     from desktop.ui import motion
     from desktop.ui.theme_manager import ThemeManager

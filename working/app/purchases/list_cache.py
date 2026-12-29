@@ -31,12 +31,12 @@ class ReceiptListCache:
         with self._lock:
             self._entries.clear()
 
-    def get(self, session: Session, scope: DepartmentScope, now: datetime) -> ReceiptList:
+    def get(self, session: Session, scope: DepartmentScope, now: datetime, version: int | None = None) -> ReceiptList:
         if not scope.allows(Department.PURCHASE):                         # fail closed
             return ReceiptList((), False, None)
         now = rules.as_utc(now)
         key = tuple(sorted(d.value for d in scope.departments))
-        fingerprint = receipt_cache.receipt_fingerprint(session, scope)
+        fingerprint = receipt_cache.receipt_fingerprint(session, scope), version          # a new version of the stored data is always read again
         with self._lock:
             hit = self._entries.get(key)
             if hit is not None and hit[0] == fingerprint and timedelta(0) <= now - hit[1] < TTL:

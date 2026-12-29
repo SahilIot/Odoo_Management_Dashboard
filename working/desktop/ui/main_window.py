@@ -113,6 +113,13 @@ class MainWindow(QMainWindow):
             if status is not None:
                 page.catch_up()
 
+    def _ask_for_sync(self) -> None:
+        """Refresh reads the stored data; it may also ask for the usual short update. While a list was never read completely, that request
+        would mean a complete read, so it is not made."""
+        status = self.sync_monitor.status
+        if status is not None and status.last_success is not None:
+            self.sync_monitor.request()
+
     def _on_areas_changed(self, areas: object) -> None:
         for page in self._card_pages():
             page.refresh_areas(areas)
@@ -169,7 +176,7 @@ class MainWindow(QMainWindow):
             page.view_changed.connect(self._on_view_changed)
             page.count_changed.connect(self._on_count_changed)
             page.session_expired.connect(self.session_expired.emit)
-            page.sync_requested.connect(self.sync_monitor.request)
+            page.sync_requested.connect(self._ask_for_sync)
             return page
         page = DashboardPage(self.user)
         self._pad(page)
