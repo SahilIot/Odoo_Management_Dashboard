@@ -15,7 +15,6 @@ NOT_SYNCED, NOT_CONFIRMED, TRUNCATED = "not_synced", "not_confirmed", "truncated
 
 @dataclass(frozen=True)
 class CardFigures:
-    """What one card shows. The names are those of the lists' own answers, so a card can be filled from either."""
     total: int
     as_of: str | None
     unverified_total: int = 0

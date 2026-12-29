@@ -23,7 +23,6 @@ INCOMPLETE_ONE = "So far · this list is not complete"
 NO_FIGURE = "—"
 
 class KpiTile(KpiCard):
-    """One figure. The line at the bottom says where a click leads; it is shown only while there is something to open."""
     def __init__(self, tokens: Tokens, key: str, opens_menu: bool):
         self._look = FIGURES[key]
         self.key, self.ready = key, False

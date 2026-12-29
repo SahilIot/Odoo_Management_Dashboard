@@ -54,7 +54,6 @@ def _successful_syncs():
                                                                  SyncRun.status == STATUS_SUCCESS)
 
 def _next_sync(session: Session, after: datetime) -> datetime | None:
-    """When the first successful sync that began after this moment was finished. The run history grows every minute, so only that run is read."""
     row = session.execute(_successful_syncs().where(SyncRun.started_at > after).order_by(SyncRun.started_at, SyncRun.id).limit(1)).first()
     return None if row is None else row[1] or row[0]
 
@@ -63,7 +62,6 @@ def _company(data: dict) -> str | None:
     return QUALITY_COMPANIES.get(ref[1]) if ref else None
 
 def _eligible(session: Session, scope: DepartmentScope, now: datetime) -> list[tuple[AlertStageTracking, bool, int]] | None:
-    """Every alert of the list as (tracking row, verified, seconds in stage), longest first; None while no alert was ever observed."""
     T = AlertStageTracking
     newest = session.execute(_successful_syncs().order_by(SyncRun.id.desc()).limit(1)).first()
     confirmed_since = newest[0] if newest else session.scalar(select(func.max(T.last_observed_at)).where(T.source_environment == SOURCE_TEST))
@@ -92,13 +90,10 @@ def _eligible(session: Session, scope: DepartmentScope, now: datetime) -> list[t
     return eligible
 
 def listed_ids(session: Session, scope: DepartmentScope, now: datetime) -> tuple[list[int], datetime | None]:
-    """The ids of the list and the time of the data: what the overview needs, without reading an alert or its receipt."""
     eligible = _eligible(session, scope, rules.as_utc(now)) if scope.allows(Department.PURCHASE) else None
     return ([], None) if eligible is None else ([r.alert_id for r, _, _ in eligible], as_of(session))
 
 def as_of(session: Session) -> datetime | None:
-    """How far the stored alerts are confirmed: the last success of the alerts or of their stages, whichever is older. A poll without changes
-    confirms the data too, and a failed run that stored some alerts does not make the rest newer."""
     done = [state.last_success_at if state is not None else None
             for state in (session.get(SyncState, (SOURCE_TEST, model), populate_existing=True) for model in (alert_tracking.ALERT, STAGE))]
     if all(done):

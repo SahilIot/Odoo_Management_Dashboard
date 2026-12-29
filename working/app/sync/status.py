@@ -126,7 +126,6 @@ def _live_run(session: Session) -> SyncRun | None:
                                  SyncLease.expires_at > db_now(session)).order_by(SyncRun.id.desc()).limit(1))
 
 def _version(session: Session, model: str) -> int:
-    """The newest run of this model that may have changed what is shown. It only grows, and polls without a change do not move it."""
     done = (*_all_of(model), SyncRun.status != STATUS_RUNNING)
     newest_of = lambda *where: session.scalar(select(func.max(SyncRun.id)).where(*done, *where)) or 0
     first_of = lambda *where: session.scalar(select(func.min(SyncRun.id)).where(*done, *where)) or 0
@@ -143,7 +142,6 @@ def _history_read(session: Session) -> int:              # the status history of
     return int(session.scalar(select(func.sum(T.history_checked_message_id)).where(T.source_environment == SOURCE_TEST, T.last_state == READY_STATE)) or 0)
 
 def versions(session: Session) -> dict[str, int]:
-    """Area -> a number that changes whenever something the dashboard shows of it may have changed. Only equality means anything."""
     out = {area: sum(_version(session, model) for model in models) for area, models in AREAS.items()}
     out[RECEIPTS] = (out[RECEIPTS] << 40) + _history_read(session) % (1 << 40)                         # side by side, so that one cannot hide the other
     return out

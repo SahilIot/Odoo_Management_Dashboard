@@ -62,7 +62,6 @@ class Overview:
 
 #  counting each record once
 def combine(found: Mapping[str, ListFound]) -> tuple[int, int, tuple[ListSummary, ...]]:
-    """(critical, overdue, one summary per list). A receipt and an alert can have the same id, so the two are never compared."""
     listed = {key: set(found[key].ids) for key in PRIORITY}
     counted: dict[str, int] = {}
     seen: dict[str, set[int]] = {RECEIPT_MODEL: set(), ALERT_MODEL: set()}

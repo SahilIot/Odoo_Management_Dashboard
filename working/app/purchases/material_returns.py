@@ -63,7 +63,6 @@ def age_of(o: MaterialReturn, now: datetime) -> timedelta:
     return rules.as_utc(now) - o.created
 
 def type_checks(session: Session, scope: DepartmentScope) -> dict[str, str]:
-    """A name that matches nothing (renamed, or another database) must not look like "no orders", so each type is looked up among all records, finished ones too."""
     name, type_id = (OdooRecord.data["picking_type_id"][i].as_string() for i in (1, 0))
     rows = scoped_receipt_records(scope).where(OdooRecord.model == receipt_cache.PICKING, name.in_(MATERIAL_RETURN_COMPANIES))
     known = [MATERIAL_RETURN_COMPANIES[n] for n, _ in session.execute(rows.with_only_columns(name, type_id).distinct())]

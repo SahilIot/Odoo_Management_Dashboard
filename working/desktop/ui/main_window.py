@@ -114,8 +114,6 @@ class MainWindow(QMainWindow):
                 page.catch_up()
 
     def _ask_for_sync(self) -> None:
-        """Refresh reads the stored data; it may also ask for the usual short update. While a list was never read completely, that request
-        would mean a complete read, so it is not made."""
         status = self.sync_monitor.status
         if status is not None and status.last_success is not None:
             self.sync_monitor.request()

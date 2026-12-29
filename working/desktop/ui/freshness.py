@@ -88,9 +88,6 @@ def when_text(iso_utc: str | None, now: datetime, label: str = "Last successful 
 
 def judge(status: sm.SyncStatus | None, last_success: str | None, now: datetime, *, asked: bool = True, any_read: bool = False,
           behind: bool = False, missing: tuple[str, ...] = ()) -> Freshness:
-    """``last_success``: up to when the figures on screen are complete. ``asked``: the service was asked for its status and has answered or failed.
-    ``behind``: the service has stored newer data, but the figures on screen could not be read again.
-    ``missing``: the lists that could not be read; without them no time holds for the whole screen."""
     at = lambda kind, when, detail="", title=None: Freshness(kind, title or LOOKS[kind][0], when, detail)
     known = usable(last_success, now)
     if status is None:
@@ -119,7 +116,6 @@ def judge(status: sm.SyncStatus | None, last_success: str | None, now: datetime,
     return at(STALE if late else OLD if not status.automatic and age > _limits.old_after else FRESH, when, status.note or "")
 
 class FreshnessBar(QFrame, Themed):
-    """One line under the page title: how old the data is, whether it renews itself, and when the screen was last refreshed."""
     def __init__(self, tokens: Tokens, parent: QWidget | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
@@ -175,7 +171,6 @@ class FreshnessBar(QFrame, Themed):
         self._show()
 
     def show_refreshed(self, moment: datetime | None) -> None:
-        """When the figures on screen were last read from the service: something else than the last sync."""
         self.refreshed_label.setText("Screen not refreshed yet" if moment is None else f"Screen refreshed {(moment + IST):%H:%M:%S} IST")
 
     def stop(self) -> None:

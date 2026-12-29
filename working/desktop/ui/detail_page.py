@@ -77,7 +77,6 @@ class FilterBar(QWidget, Themed):
         self.search.setFocus()
 
     def preset(self, group: str) -> None:
-        """One of the section's lists that a key figure points to; every other choice is cleared so that nothing hides it."""
         self._set(group)
         self._preset = self.view()
 

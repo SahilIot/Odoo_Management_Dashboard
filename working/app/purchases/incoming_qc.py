@@ -69,7 +69,6 @@ def _views(now: datetime, company: str | None = None) -> dict[str, tuple]:
             UNVERIFIED: ready + (T.ready_origin.in_((ORIGIN_BASELINE, ORIGIN_TRANSITION)),)}
 
 def listed_ids(session: Session, scope: DepartmentScope, now: datetime) -> tuple[list[int], int, datetime | None]:
-    """The ids of the verified list, the number of unverified receipts and the time of the data: what the overview needs, without reading any receipt."""
     if not scope.allows(Department.PURCHASE):
         return [], 0, None
     T, views = PickingReadyTracking, _views(rules.as_utc(now))

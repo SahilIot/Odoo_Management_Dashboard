@@ -143,7 +143,6 @@ class RefreshButton(QPushButton, Themed):
         self._restyle()
 
     def sizeHint(self) -> QSize:  # noqa: N802
-        """Measured for the longer text in both states, the way Qt measures a button with an icon, so nothing beside it moves."""
         self.ensurePolished()
         option = QStyleOptionButton()
         self.initStyleOption(option)
