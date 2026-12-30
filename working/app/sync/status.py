@@ -6,9 +6,9 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 from app.models.sync import (MODE_FULL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL, STATUS_RUNNING, STATUS_SUCCESS, SyncLease, SyncRun, SyncState)
 from app.models.tracking import READY_STATE, PickingReadyTracking
-from app.sync.autosync_settings import AutoSyncSettings
+from app.sync.autosync_settings import TEST_DATABASE, AutoSyncSettings
 from app.sync.lease import db_now
-from app.sync.service import AUTOMATIC, BACKFILL, FULL_READ_OFF, KIND, KIND_BACKFILL, KIND_OPEN_RECEIPTS, ORIGIN, SCOPE, backfill_of
+from app.sync.service import AUTOMATIC, BACKFILL, FULL_READ_OFF, KIND, KIND_BACKFILL, DATABASE, KIND_OPEN_RECEIPTS, ORIGIN, SCOPE, backfill_of
 
 RECEIPTS, QUALITY = "receipts", "quality"
 AREAS: dict[str, tuple[str, ...]] = {RECEIPTS: ("stock.picking", "stock.move"), QUALITY: ("quality.alert.stage", "quality.alert")}
@@ -27,6 +27,7 @@ MESSAGES = {
     "database_error": "The dashboard database reported an error.", "stale_run": "A sync was interrupted.",
     "lease_lost": "Another sync took over.", "limit": "A sync stopped at its record limit."}
 OTHER_MESSAGE = "The last sync did not complete."
+OTHER_DATABASE = "The stored data comes from another Odoo database, so automatic sync is paused. Stop the backend and run scripts/switch_odoo_database.py once."
 SWITCHED_OFF = "Automatic sync is switched off in the settings of the backend (ODOO_AUTO_SYNC_ENABLED), so the data only changes after a manual sync."
 FIRST_READ_GOES_ON = "The first synchronisation is under way: {done} of {all} parts are complete."
 FIRST_READ_OFF = "The first complete read is switched off for this start of the backend (--no-daily-check)."
@@ -84,6 +85,12 @@ def blocked_by(session: Session, since: datetime | None) -> str | None:
     if run is None or run.error_code not in BLOCKING or (since is not None and run.started_at < since):
         return None
     return run.error_code if (run.reconcile_report or {}).get(ORIGIN) == AUTOMATIC else None      # a mistyped key in a manual run stops nothing
+
+def of_other_database(session: Session) -> bool:
+    # The first automatic run says where the stored data comes from. Runs without the label are from before the change to this database.
+    first = session.scalar(select(SyncRun).where(SyncRun.source_environment == SOURCE_TEST, SyncRun.reconcile_report[ORIGIN].as_string() == AUTOMATIC)
+                           .order_by(SyncRun.id).limit(1))
+    return first is not None and first.reconcile_report.get(DATABASE) != TEST_DATABASE
 
 def retry_at(session: Session, model: str) -> datetime | None:
     times = []
@@ -163,7 +170,8 @@ def summary(session: Session, settings: AutoSyncSettings, now: datetime, *, sinc
     problem = max(bad, key=lambda r: r.id, default=None)
     run = _live_run(session)
     blocked = blocked_by(session, since) if settings.ready else None
-    automatic = settings.ready and blocked is None
+    other = settings.ready and of_other_database(session)
+    automatic = settings.ready and blocked is None and not other
     stale = automatic and (oldest_success is None or now - oldest_success > settings.stale_after)
     if run is not None:
         state = SYNCING
@@ -194,6 +202,8 @@ def summary(session: Session, settings: AutoSyncSettings, now: datetime, *, sinc
         note = FIRST_READ_OFF if not settings.daily_check else FIRST_READ_GOES_ON.format(done=done, all=len(MODELS)) if done and problem is None else None
     if blocked is not None:
         note = MESSAGES.get(blocked, OTHER_MESSAGE) + " Automatic sync has stopped until the backend is restarted with a corrected configuration."
+    if other:
+        note = OTHER_DATABASE
     return SyncStatus(state=state, automatic=automatic, note=note, last_success_at=oldest_success, next_at=next_at,
                       running=_area_of(run.model) if run is not None else None, seen=run.records_seen if run is not None else 0, expected=expected,
                       inserted=recent[0], updated=recent[1], stale=stale, versions=versions(session),

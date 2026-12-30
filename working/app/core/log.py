@@ -291,13 +291,19 @@ class _Copy:
         shown = text
         for secret in self._hide:
             shown = shown.replace(secret, HIDDEN)
-        print(shown, end="", file=self._stream)
         if shown:
             self._handler.handle(logging.LogRecord("terminal", logging.INFO, "", 0, shown, None, None))
+        try:
+            print(shown, end="", file=self._stream)
+        except OSError:                     # the terminal is closed: the file still gets every line
+            pass
         return len(text)
 
     def flush(self) -> None:
-        self._stream.flush()
+        try:
+            self._stream.flush()
+        except OSError:
+            pass
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._stream, name)

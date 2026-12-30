@@ -12,7 +12,7 @@ VAR_ENABLED = "ODOO_AUTO_SYNC_ENABLED"
 VAR_URL, VAR_DATABASE = "ODOO_SYNC_URL", "ODOO_SYNC_DATABASE"
 VAR_ALLOW_HTTP = "ODOO_SYNC_ALLOW_HTTP_TEST"          # plain HTTP is unencrypted: only on this explicit request, only for the TEST server
 VAR_USER_ID, VAR_API_KEY, VAR_CA_FILE = "ODOO_SYNC_USER_ID", "ODOO_SYNC_API_KEY", "ODOO_SYNC_CA_FILE"
-TEST_DATABASE = "newera_staging"           # automatic sync is for this one database; production is refused
+TEST_DATABASE = "newera_staging_23_12_26"  # automatic sync is for this one database; production is refused
 MAX_UID = 2_147_483_647
 # name -> (field, default, smallest, largest)
 _NUMBERS = {

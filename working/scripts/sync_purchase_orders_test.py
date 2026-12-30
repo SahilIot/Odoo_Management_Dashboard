@@ -29,7 +29,7 @@ from run_dev_server import _check_database_url, _Refused  # noqa: E402
 from verify_purchase_metadata_http import ACK_PHRASE, HTTP_RISK_NOTE, MAX_UID_ATTEMPTS, parse_uid  # noqa: E402
 
 EXIT_OK, EXIT_FATAL, EXIT_USAGE = 0, 1, 2
-EXPECTED_DATABASE = "newera_staging"
+EXPECTED_DATABASE = "newera_staging_23_12_26"
 DEFAULT_PAGE_SIZE, MAX_SCRIPT_PAGE_SIZE = 100, 200
 MAX_PAGES, MAX_RECORDS = 500, 50_000
 FIELDS = tuple(APPROVED_FIELDS[MODEL])

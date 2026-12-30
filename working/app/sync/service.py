@@ -22,6 +22,7 @@ from app.sync.approved_fields import (BACKFILL_FILTERS, RECONCILE_MODELS, SCOPE_
 from app.sync.lease import LeaseLost
 from app.sync.reconcile import Approval
 from app.sync.odoo_provider import valid_odoo_datetime, validate_approved_fields, validate_backfill_fields
+from app.sync.autosync_settings import TEST_DATABASE
 from app.sync.provider import ProviderError, RecordProvider
 
 ODOO_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -31,6 +32,7 @@ KIND_BACKFILL = "backfill"                             # label of the one-time r
 BACKFILL = "backfilled"                                # which added type a run has read completely: that read itself, or any full read after it
 MAX_BACKFILL_RECORDS = 5_000                           # far more than the type holds; a larger answer means the filter is not what was approved
 FULL_READ_OFF = "full_read_off"                        # error of a list that needs a full read during a start with --no-daily-check
+DATABASE = "database"                                  # label: the Odoo database an automatic run has read
 ORIGIN, AUTOMATIC = "origin", "automatic"              # label of the runs the scheduler started; manual runs have none
 SCOPE = "scope"                                        # which filter and fields a full pass covered, kept in the run's report
 
@@ -102,7 +104,7 @@ class SyncService:
         self._stale_after, self._overlap = stale_after, overlap
         self._history = history_provider
         self._full_reads = full_reads                                  # false: this service never reads a whole list, whatever the reason
-        self._label = {ORIGIN: origin} if origin is not None else {}
+        self._label = {ORIGIN: origin, **({DATABASE: TEST_DATABASE} if origin == AUTOMATIC else {})} if origin is not None else {}
         self._tokens: dict[int, tuple[str, int]] = {}                  # run id -> (model, fencing token)
         self._unclean: set[int] = set()                                # runs whose pagination looked wrong
         self._watermarks: dict[int, str] = {}                          # run id -> the time to save if the run succeeds

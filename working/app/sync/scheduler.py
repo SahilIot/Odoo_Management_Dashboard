@@ -199,7 +199,7 @@ class AutoSync:
                 s.commit()
             self._new_lead = False
         with sessions() as s:
-            if status.blocked_by(s, self.started_at) is not None:
+            if status.blocked_by(s, self.started_at) is not None or status.of_other_database(s):
                 return None
             job = next_job(s, self.settings, now, active)
             ids = open_receipt_ids(s) if job is not None and job.kind == RECHECK else []
