@@ -167,10 +167,14 @@ class ApiClient:
         params = self._list_params(page, page_size, company)
         return nem_models.parse_nem_page(self._request("GET", "/purchases/receipts/nem-delayed", params=params))
 
-    def list_backorders(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> backorder_models.BackorderPage:
+    def list_backorders(self, *, page: int = 1, page_size: int = 25, company: str | None = None, dates: str | None = None) -> backorder_models.BackorderPage:
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
             raise RejectedRequest()
+        if dates not in (None, backorder_models.NO_DATE):
+            raise RejectedRequest()
         params = self._list_params(page, page_size, company)
+        if dates is not None:
+            params["dates"] = dates
         return backorder_models.parse_backorder_page(self._request("GET", "/purchases/receipts/backorders", params=params))
 
     def list_dropship_delayed(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> dropship_models.DropshipPage:

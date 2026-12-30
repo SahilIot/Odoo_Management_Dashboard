@@ -25,6 +25,7 @@ TRACKED_OPERATION_TYPE = "Incoming QC NEM"
 # Operation types whose Ready receipts are tracked, with the company each one belongs to.
 TRACKED_OPERATION_COMPANIES = {TRACKED_OPERATION_TYPE: "NEM", "Incoming QC NEI": "NEI"}
 NEI_OPERATION_TYPE = "Incoming QC NEI"
+PO_RECEIPT_TYPES = ("PO Receipts NEM", "PO Receipts NEI")
 GR_OPERATION_TYPE = "PO RETURNS (GR) NEM"
 NEI_GR_OPERATION_TYPE = "PO RETURNS (GR) NEI"
 NEI_DROPSHIP_TYPE = "Dropship NEI"          # supplier to customer; its type code is "dropship", so the incoming filter does not include it
@@ -36,7 +37,7 @@ NEM_COMPANY = "NEW ERA MACHINES PVT. LTD."
 NEM_MATERIAL_RETURN_NAME = f"NEW ERA MACHINES PRIVATE LIMITED: {NEM_MATERIAL_RETURN_TYPE}"      # the full name, as Odoo shows it on a transfer
 MATERIAL_RETURN_COMPANIES = {f"NEW ERA INDUSTRIES: {NEI_MATERIAL_RETURN_TYPE}": "NEI", NEM_MATERIAL_RETURN_NAME: "NEM"}
 # Open receipts of exactly these types are shown on the dashboard, so exactly these are re-read by the hourly recheck.
-OPEN_RECEIPT_TYPES: tuple[str, ...] = ("PO Receipts NEM", "PO Receipts NEI", *TRACKED_OPERATION_COMPANIES, *GR_OPERATION_COMPANIES, NEI_DROPSHIP_TYPE,
+OPEN_RECEIPT_TYPES: tuple[str, ...] = (*PO_RECEIPT_TYPES, *TRACKED_OPERATION_COMPANIES, *GR_OPERATION_COMPANIES, NEI_DROPSHIP_TYPE,
                                       NEI_MATERIAL_RETURN_TYPE, NEM_MATERIAL_RETURN_TYPE)
 # The receipts that are read completely every day. A full read is repeated early only when THIS filter changes (see ``scope_of``).
 RECEIPT_BASE_FILTER: list = ["|", "|", "|", "|", "|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE],

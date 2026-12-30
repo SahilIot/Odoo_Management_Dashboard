@@ -71,11 +71,14 @@ class BackorderItem(BaseModel):
     id: int
     number: str | None
     company: str
-    original: Ref
+    original: Ref | None                       # null: "Back Order of" is empty
     purchase_order: Ref | None
     supplier: Ref | None
-    created: str
-    pending_seconds: int
+    created: str | None
+    basis: Literal["created", "ready", "unavailable"]      # the delay counts from the creation, or from the change from Waiting to Ready
+    since: str | None                          # that moment; null, like the delay and the severity, when it is unavailable
+    pending_seconds: int | None
+    severity: Literal["overdue"] | None
     state: str
     state_label: str
     record_url: str | None
@@ -91,6 +94,7 @@ class BackorderPage(BaseModel):
     as_of: str | None
     truncated: bool
     synced: bool                               # false until a successful receipt sync has read the backorder links
+    unavailable_total: int                     # Ready receipts without a Waiting-to-Ready date: never part of the total
     link: LinkInfo
 
 class DropshipItem(BaseModel):
@@ -192,16 +196,18 @@ def backorders_pending(request: Request, response: Response, page: int = Query(1
                        page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
                        principal: Principal = Depends(require_purchase_access), session: Session = Depends(get_session),
                        now: datetime = Depends(get_now), cache: ReceiptListCache = Depends(backorders.get_backorder_cache),
-                       company: Company | None = Query(None)) -> BackorderPage:
+                       company: Company | None = Query(None), dates: Literal["unavailable"] | None = Query(None)) -> BackorderPage:
     response.headers.update(NO_STORE)
-    found = backorders.listing(cache, session, principal.scope, now, page, page_size, company)
+    found = backorders.listing(cache, session, principal.scope, now, page, page_size, company, dates)
+    ages = {b.id: backorders.age_of(b, now) for b in found.items}
     base = link_base(request)
     items = [BackorderItem(id=b.id, number=b.number, company=b.company, original=to_ref(b.original), purchase_order=to_ref(b.purchase),
-                           supplier=to_ref(b.supplier), created=rc._iso(b.created), pending_seconds=int(backorders.age_of(b, now).total_seconds()),
+                           supplier=to_ref(b.supplier), created=rc._iso(b.created), basis=b.basis, since=rc._iso(b.since),
+                           pending_seconds=None if ages[b.id] is None else int(ages[b.id].total_seconds()), severity=None if ages[b.id] is None else backorders.SEVERITY,
                            state=b.state, state_label=rc.STATE_LABELS.get(b.state, "Other"), record_url=build_receipt_url(base, b.id)) for b in found.items]
     return BackorderPage(title="PO Receipt - Backorders", min_hours=int(backorders.MIN_AGE.total_seconds() // 3600), items=items, total=found.total,
                          page=page, page_size=page_size, pages=page_count(found.total, page_size), as_of=rc._iso(found.as_of),
-                         truncated=found.truncated, synced=found.synced, link=link_info(base))
+                         truncated=found.truncated, synced=found.synced, unavailable_total=found.undated_total, link=link_info(base))
 
 @router.get("/dropship-delayed", response_model=DropshipListPage)
 def dropship_delayed(request: Request, response: Response, page: int = Query(1, ge=1, le=MAX_PAGE),

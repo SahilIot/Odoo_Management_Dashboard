@@ -66,8 +66,7 @@ def _targets(session: Session, run_id: int | None) -> list[_Target]:
     if run_id is not None:
         stmt = stmt.where(OdooRecord.last_run_id == run_id)
     ready = [pid for pid, data in session.execute(stmt)
-             if isinstance(data, dict) and data.get("state") == READY_STATE
-             and ready_tracking.is_tracked_type(data.get("picking_type_id"))]
+             if ready_tracking.is_tracked(data) and data.get("state") == READY_STATE]
     T = PickingReadyTracking
     rows = {}
     for start in range(0, len(ready), ready_tracking.BATCH):

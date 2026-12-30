@@ -18,6 +18,7 @@ class CardFigures:
     total: int
     as_of: str | None
     unverified_total: int = 0
+    unavailable_total: int = 0                           # Backorders only: Ready receipts without a Waiting-to-Ready date
     synced: bool = True
     last_failed: bool = False
     oldest_seconds: int | None = None
@@ -75,7 +76,7 @@ def _list(data: Any) -> OverviewList:
 
 def _cards(d: dict, lists: tuple[OverviewList, ...], unverified: int) -> dict[str, CardFigures]:
     dropship, returns = _mapping(d.get("dropship")), _mapping(d.get("returns"))
-    more = {"ready": {"unverified_total": unverified}, "backorder": {"synced": _need(d, "backorder_synced", bool)}, "aging": {"sync": _sync(d.get("aging_sync"))},
+    more = {"ready": {"unverified_total": unverified}, "backorder": {"synced": _need(d, "backorder_synced", bool), "unavailable_total": _count(d, "backorder_unavailable")}, "aging": {"sync": _sync(d.get("aging_sync"))},
             "dropship": {"synced": _need(dropship, "synced", bool), "last_failed": _need(dropship, "last_failed", bool),
                          "oldest_seconds": None if dropship.get("oldest_seconds") is None else _count(dropship, "oldest_seconds")},
             "returns": {"nei_total": _count(returns, "nei_total"), "nem_total": _count(returns, "nem_total"), "unreadable": _count(returns, "unreadable"),

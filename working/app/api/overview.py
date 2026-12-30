@@ -47,6 +47,7 @@ class OverviewOut(BaseModel):
     overdue: int
     unverified: int                            # not part of the total
     lists: list[OverviewList]
+    backorder_unavailable: int                 # Ready receipts without a Waiting-to-Ready date: not part of any total
     backorder_synced: bool                     # the rest repeats what the lists' own answers say, for the cards
     dropship: DropshipCard
     aging_sync: list[AlertSync]
@@ -63,7 +64,7 @@ def dashboard_overview(response: Response, principal: Principal = Depends(requir
     return OverviewOut(
         total=found.total, critical=found.critical, overdue=found.overdue, unverified=found.unverified,
         lists=[OverviewList(key=s.key, severity=s.severity, total=s.total, counted=s.counted, problem=s.problem, as_of=_iso(s.as_of)) for s in found.lists],
-        backorder_synced=d.backorder_synced, dropship=DropshipCard(synced=d.dropship_synced, last_failed=d.dropship_failed, oldest_seconds=d.dropship_oldest_seconds),
+        backorder_unavailable=d.backorder_unavailable, backorder_synced=d.backorder_synced, dropship=DropshipCard(synced=d.dropship_synced, last_failed=d.dropship_failed, oldest_seconds=d.dropship_oldest_seconds),
         aging_sync=[AlertSync(company=c.company, synced=c.synced, last_failed=c.last_failed) for c in d.aging_sync],
         returns=ReturnsCard(nei_total=d.return_totals["NEI"], nem_total=d.return_totals["NEM"], unreadable=d.returns_unreadable,
                             nei_check=d.return_checks["NEI"], nem_check=d.return_checks["NEM"]),

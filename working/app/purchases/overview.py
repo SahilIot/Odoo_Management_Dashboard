@@ -38,6 +38,7 @@ class ListSummary:
 @dataclass(frozen=True)
 class Details:                             # what a card says besides its count, exactly as in the answer of its own list
     backorder_synced: bool = False
+    backorder_unavailable: int = 0
     dropship_synced: bool = False
     dropship_failed: bool = False
     dropship_oldest_seconds: int | None = None
@@ -99,7 +100,7 @@ def read(session: Session, scope: DepartmentScope, now: datetime, cache: Receipt
         "returns": listed("returns", returns, next((c for c in (NOT_SYNCED, NOT_CONFIRMED) if c in checks.values()), None)),
     })
     return Overview(critical, overdue, unverified, lists, Details(
-        backorder_synced=getattr(of("backorder"), "synced", False), dropship_synced=getattr(of("dropship"), "synced", False),
+        backorder_synced=getattr(of("backorder"), "synced", False), backorder_unavailable=len(backorders.undated(of("backorder"))), dropship_synced=getattr(of("dropship"), "synced", False),
         dropship_failed=dropship.last_sync_failed(session, scope), dropship_oldest_seconds=dropship.oldest_seconds(late, now), aging_sync=companies,
         return_totals=material_returns.company_totals(returns), return_checks=checks, returns_unreadable=material_returns.unreadable(of("returns"))),
         confirmed_at, versions)

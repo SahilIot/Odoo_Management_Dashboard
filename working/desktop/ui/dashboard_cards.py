@@ -568,8 +568,13 @@ class CardsDashboardPage(QWidget, Themed):
             self._count_dropship(data)
         elif card is self.returns_card:
             self._count_returns(data)
+        elif card is self.backorder_card:
+            undated = data.unavailable_total
+            card.set_count(data.total, f"48 h or more · {undated:,} date unavailable" if undated else BACKORDER_CAPTION)
+            if undated and not data.total:
+                card.chip.hide()                                # receipts without a date are not "all clear"
         else:
-            card.set_count(data.total, BACKORDER_CAPTION if card is self.backorder_card else None)
+            card.set_count(data.total, None)
         self._as_of[card.key] = data.as_of
         partial = card is self.returns_card and data.problem is not None         # a bare number in the sidebar would look final
         self.count_changed.emit(card.key, None if partial else card.count)

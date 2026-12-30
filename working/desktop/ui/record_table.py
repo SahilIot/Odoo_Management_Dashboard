@@ -15,6 +15,7 @@ Tokens = Mapping[str, object]
 KIND_ROLE, STATE_ROLE, SUFFIX_ROLE, PROGRESS_ROLE = Qt.UserRole + 10, Qt.UserRole + 11, Qt.UserRole + 12, Qt.UserRole + 13
 TEXT, REFERENCE, MUTED, BADGE, FIGURE, STAMP, LINK = "text", "reference", "muted", "badge", "figure", "stamp", "link"
 PAD = 12
+TIGHT = 0.96                                         # a little too narrow is not yet a reason to leave a column out
 ELASTIC_WEIGHT, ELASTIC_SHRINK = 1.0, 0.65           # columns of running text give way first when the window is narrow
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class Column:
     weight: float = 1.0
     minimum: int = 80
     fixed: bool = False
+    leaves: int = 0                          # in a window that is too narrow for all columns, the one with 1 is left out first, then 2; 0 always stays
 
 @dataclass(frozen=True)
 class Cell:
@@ -43,7 +45,19 @@ class Cell:
             item.setData(role, value)
         return item
 
+def _needs(columns: Sequence[Column]) -> float:        # the width at which every column is still readable
+    return sum(c.minimum * (ELASTIC_SHRINK if c.weight >= ELASTIC_WEIGHT and not c.fixed else 1) for c in columns)
+
 def column_widths(columns: Sequence[Column], available: int) -> list[int]:
+    kept = list(range(len(columns)))
+    for i in sorted((i for i in kept if columns[i].leaves), key=lambda i: columns[i].leaves):
+        if _needs([columns[k] for k in kept]) * TIGHT <= available:
+            break
+        kept.remove(i)
+    widths = dict(zip(kept, _widths([columns[k] for k in kept], available)))
+    return [widths.get(i, 0) for i in range(len(columns))]
+
+def _widths(columns: Sequence[Column], available: int) -> list[int]:
     room = max(0, available - sum(c.minimum for c in columns if c.fixed))
     loose = [i for i, c in enumerate(columns) if not c.fixed]
     out = [float(c.minimum) for c in columns]
@@ -260,7 +274,9 @@ class RecordTable(QTableWidget, Themed):
         if widths == [self.columnWidth(i) for i in range(len(widths))]:
             return
         for i, width in enumerate(widths):
-            self.setColumnWidth(i, width)
+            self.setColumnHidden(i, width == 0)
+            if width:
+                self.setColumnWidth(i, width)
         self._fit_header(widths)
 
     def _fit_header(self, widths: Sequence[int]) -> None:
