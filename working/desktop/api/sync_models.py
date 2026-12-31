@@ -8,8 +8,8 @@ from desktop.api.purchase_models import _count
 
 NOT_SYNCED, SYNCING, SYNCED, FAILED, PARTIAL, STALE = "not_synced", "syncing", "synced", "failed", "partial", "stale"
 STATES = (NOT_SYNCED, SYNCING, SYNCED, FAILED, PARTIAL, STALE)
-RECEIPTS, QUALITY = "receipts", "quality"
-AREAS = (RECEIPTS, QUALITY)
+RECEIPTS, QUALITY, ORDERS = "receipts", "quality", "orders"
+AREAS = (RECEIPTS, QUALITY, ORDERS)
 REQUESTED, RUNNING, RECENT, UNAVAILABLE = "requested", "running", "recent", "unavailable"
 RESULTS = (REQUESTED, RUNNING, RECENT, UNAVAILABLE)
 

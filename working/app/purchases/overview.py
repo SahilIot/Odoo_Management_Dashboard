@@ -1,4 +1,4 @@
-# Dashboard overview - the figures of the seven existing lists, each record counted once.
+# Dashboard overview - the figures of the eight lists, each record counted once.
 # Which records are listed is decided only by the lists themselves; nothing here adds, removes or re-judges a record. Only ids are compared:
 # no name, supplier, product or link is read.
 from __future__ import annotations
@@ -7,8 +7,8 @@ from datetime import datetime
 from typing import Iterable, Mapping, Sequence
 from sqlalchemy.orm import Session
 from app.auth.scope import DepartmentScope
-from app.purchases import backorders, dropship, gr_aging, incoming_qc, material_returns, stage_aging
-from app.purchases.links import ALERT_MODEL, RECEIPT_MODEL
+from app.purchases import backorders, dropship, gr_aging, incoming_qc, material_returns, overdue_rfqs, stage_aging
+from app.purchases.links import ALERT_MODEL, MODEL as ORDER_MODEL, RECEIPT_MODEL
 from app.purchases.list_cache import ReceiptList, ReceiptListCache
 from app.sync import alert_coverage, status
 from app.sync.alert_coverage import CompanySync
@@ -16,7 +16,9 @@ from app.sync.alert_coverage import CompanySync
 CRITICAL, OVERDUE = "critical", "overdue"
 # The lists in the order of the dashboard's cards, with the priority their card has always had: red is critical, amber is overdue.
 # A record in several lists is counted once, with the highest priority of its lists; between lists of the same priority the first one here counts it.
-PRIORITY = {"nem": CRITICAL, "backorder": OVERDUE, "ready": OVERDUE, "aging": CRITICAL, "gr": OVERDUE, "dropship": OVERDUE, "returns": OVERDUE}
+PRIORITY = {"nem": CRITICAL, "backorder": OVERDUE, "ready": OVERDUE, "aging": CRITICAL, "gr": OVERDUE, "dropship": OVERDUE, "returns": OVERDUE,
+            "rfq": OVERDUE}
+MODEL_OF = {"aging": ALERT_MODEL, "rfq": ORDER_MODEL}      # every other list holds receipts; ids are only compared within one model
 RANK = {CRITICAL: 0, OVERDUE: 1}
 NOT_SYNCED, NOT_CONFIRMED, TRUNCATED = material_returns.NOT_SYNCED, material_returns.NOT_CONFIRMED, "truncated"       # why the count of a list may not be complete
 
@@ -46,6 +48,8 @@ class Details:                             # what a card says besides its count,
     return_totals: Mapping[str, int] | None = None
     return_checks: Mapping[str, str] | None = None
     returns_unreadable: int = 0
+    rfq: overdue_rfqs.RfqTotals = overdue_rfqs.RfqTotals()
+    rfq_undated: int = 0
 
 @dataclass(frozen=True)
 class Overview:
@@ -65,9 +69,9 @@ class Overview:
 def combine(found: Mapping[str, ListFound]) -> tuple[int, int, tuple[ListSummary, ...]]:
     listed = {key: set(found[key].ids) for key in PRIORITY}
     counted: dict[str, int] = {}
-    seen: dict[str, set[int]] = {RECEIPT_MODEL: set(), ALERT_MODEL: set()}
+    seen: dict[str, set[int]] = {RECEIPT_MODEL: set(), ALERT_MODEL: set(), ORDER_MODEL: set()}
     for key in sorted(PRIORITY, key=lambda k: RANK[PRIORITY[k]]):                    # stable: equal priorities keep the order of PRIORITY
-        before = seen[ALERT_MODEL if key == "aging" else RECEIPT_MODEL]
+        before = seen[MODEL_OF.get(key, RECEIPT_MODEL)]
         counted[key] = len(listed[key] - before)
         before |= listed[key]
     per = {s: sum(counted[k] for k in PRIORITY if PRIORITY[k] == s) for s in RANK}
@@ -90,6 +94,7 @@ def read(session: Session, scope: DepartmentScope, now: datetime, cache: Receipt
     late, returns, checks = dropship.delayed(of("dropship"), now), material_returns.pending(of("returns"), now), material_returns.checks_of(of("returns"))
     ready, unverified, ready_as_of = incoming_qc.listed_ids(session, scope, now)
     (aging, aging_as_of), companies = stage_aging.listed_ids(session, scope, now), alert_coverage.statuses(session)
+    rfqs = overdue_rfqs.read(session, scope, now)
     critical, overdue, lists = combine({
         "nem": listed("nem", of("nem").receipts),
         "backorder": listed("backorder", backorders.pending(of("backorder"), now)),
@@ -98,9 +103,11 @@ def read(session: Session, scope: DepartmentScope, now: datetime, cache: Receipt
         "gr": listed("gr", gr_aging.pending(of("gr"), now)),
         "dropship": listed("dropship", late),
         "returns": listed("returns", returns, next((c for c in (NOT_SYNCED, NOT_CONFIRMED) if c in checks.values()), None)),
+        "rfq": ListFound([r.id for r in rfqs.rfqs], rfqs.problem, rfqs.as_of),
     })
     return Overview(critical, overdue, unverified, lists, Details(
         backorder_synced=getattr(of("backorder"), "synced", False), backorder_unavailable=len(backorders.undated(of("backorder"))), dropship_synced=getattr(of("dropship"), "synced", False),
         dropship_failed=dropship.last_sync_failed(session, scope), dropship_oldest_seconds=dropship.oldest_seconds(late, now), aging_sync=companies,
-        return_totals=material_returns.company_totals(returns), return_checks=checks, returns_unreadable=material_returns.unreadable(of("returns"))),
+        return_totals=material_returns.company_totals(returns), return_checks=checks, returns_unreadable=material_returns.unreadable(of("returns")),
+        rfq=overdue_rfqs.totals(rfqs.rfqs, now), rfq_undated=rfqs.undated),
         confirmed_at, versions)

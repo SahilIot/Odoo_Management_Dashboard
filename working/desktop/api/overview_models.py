@@ -1,4 +1,4 @@
-# Desktop response-model and validation layer for the dashboard overview: the key figures and what the seven cards show
+# Desktop response-model and validation layer for the dashboard overview: the key figures and what the eight cards show
 from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
@@ -7,9 +7,10 @@ from desktop.api.errors import UnexpectedResponse
 from desktop.api.material_return_models import NOT_CONFIRMED as TYPE_NOT_CONFIRMED, NOT_SYNCED as TYPE_NOT_SYNCED, _check
 from desktop.api.models import _mapping, _need
 from desktop.api.purchase_models import _count
+from desktop.api.rfq_models import RfqFigures, parse_figures
 from desktop.api.sync_models import AREAS
 
-LIST_KEYS = ("nem", "backorder", "ready", "aging", "gr", "dropship", "returns")
+LIST_KEYS = ("nem", "backorder", "ready", "aging", "gr", "dropship", "returns", "rfq")
 CRITICAL, OVERDUE = "critical", "overdue"
 NOT_SYNCED, NOT_CONFIRMED, TRUNCATED = "not_synced", "not_confirmed", "truncated"
 
@@ -28,6 +29,7 @@ class CardFigures:
     unreadable: int = 0
     nei_check: str = "ok"
     nem_check: str = "ok"
+    figures: RfqFigures = RfqFigures()                   # Overdue RFQs only
 
     @property
     def problem(self) -> str | None:                     # Material Returns only
@@ -75,12 +77,13 @@ def _list(data: Any) -> OverviewList:
     return out
 
 def _cards(d: dict, lists: tuple[OverviewList, ...], unverified: int) -> dict[str, CardFigures]:
-    dropship, returns = _mapping(d.get("dropship")), _mapping(d.get("returns"))
+    dropship, returns, rfq = _mapping(d.get("dropship")), _mapping(d.get("returns")), next(x for x in lists if x.key == "rfq")
     more = {"ready": {"unverified_total": unverified}, "backorder": {"synced": _need(d, "backorder_synced", bool), "unavailable_total": _count(d, "backorder_unavailable")}, "aging": {"sync": _sync(d.get("aging_sync"))},
             "dropship": {"synced": _need(dropship, "synced", bool), "last_failed": _need(dropship, "last_failed", bool),
                          "oldest_seconds": None if dropship.get("oldest_seconds") is None else _count(dropship, "oldest_seconds")},
             "returns": {"nei_total": _count(returns, "nei_total"), "nem_total": _count(returns, "nem_total"), "unreadable": _count(returns, "unreadable"),
-                        "nei_check": _check(returns, "nei_check"), "nem_check": _check(returns, "nem_check")}}
+                        "nei_check": _check(returns, "nei_check"), "nem_check": _check(returns, "nem_check")},
+            "rfq": {"synced": rfq.problem != NOT_SYNCED, "figures": parse_figures(d.get("rfq"), rfq.total)}}
     return {x.key: CardFigures(total=x.total, as_of=x.as_of, **more.get(x.key, {})) for x in lists}
 
 def parse_overview(data: Any) -> Overview:

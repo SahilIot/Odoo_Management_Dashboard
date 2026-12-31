@@ -55,6 +55,12 @@ def scoped_receipt_records(scope: DepartmentScope) -> Select:
         return stmt.where(false())
     return stmt.where(OdooRecord.model.in_(list(RECEIPT_MODELS)))
 
+def scoped_order_records(scope: DepartmentScope) -> Select:
+    stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.removed_at.is_(None))
+    if not scope.allows(Department.PURCHASE):
+        return stmt.where(false())
+    return stmt.where(OdooRecord.model == "purchase.order")
+
 def scoped_incoming_alert_records(scope: DepartmentScope) -> Select:
     stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.removed_at.is_(None))
     if not scope.allows(Department.PURCHASE):

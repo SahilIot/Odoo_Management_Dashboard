@@ -1,4 +1,4 @@
-# Dashboard overview: the key figures and everything the seven cards show, in one answer. Read-only, from the synchronised data only.
+# Dashboard overview: the key figures and everything the eight cards show, in one answer. Read-only, from the synchronised data only.
 from __future__ import annotations
 from datetime import datetime
 from typing import Literal
@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.common import NO_STORE
 from app.api.deps import get_now, get_session
 from app.api.purchase_access import require_purchase_access
+from app.api.purchase_rfqs import RfqFigures, figures_of
 from app.auth.service import Principal
 from app.purchases import open_transfers, overview
 from app.purchases.list_cache import ReceiptListCache
@@ -17,7 +18,7 @@ router = APIRouter(tags=["dashboard-overview"])
 Check = Literal["ok", "not_synced", "not_confirmed"]
 
 class OverviewList(BaseModel):
-    key: Literal["nem", "backorder", "ready", "aging", "gr", "dropship", "returns"]
+    key: Literal["nem", "backorder", "ready", "aging", "gr", "dropship", "returns", "rfq"]
     severity: Literal["critical", "overdue"]
     total: int                                 # as in the list itself
     counted: int                               # records it adds to the overview's total; the others are counted by another list
@@ -52,6 +53,7 @@ class OverviewOut(BaseModel):
     dropship: DropshipCard
     aging_sync: list[AlertSync]
     returns: ReturnsCard
+    rfq: RfqFigures
     confirmed_at: str | None                   # the oldest of the last successful syncs; null until every model was read completely once
     versions: dict[str, int]                   # as in the sync status: it tells whether newer data has been stored since
 
@@ -68,4 +70,5 @@ def dashboard_overview(response: Response, principal: Principal = Depends(requir
         aging_sync=[AlertSync(company=c.company, synced=c.synced, last_failed=c.last_failed) for c in d.aging_sync],
         returns=ReturnsCard(nei_total=d.return_totals["NEI"], nem_total=d.return_totals["NEM"], unreadable=d.returns_unreadable,
                             nei_check=d.return_checks["NEI"], nem_check=d.return_checks["NEM"]),
+        rfq=figures_of(d.rfq, d.rfq_undated),
         confirmed_at=_iso(found.confirmed_at), versions=found.versions)

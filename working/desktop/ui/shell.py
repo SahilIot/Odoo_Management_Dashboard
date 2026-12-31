@@ -19,7 +19,7 @@ Tokens = Mapping[str, object]
 BRAND_NAME = "Odoo Management Dashboard"
 ICON_ROLE, COUNT_ROLE = Qt.UserRole + 1, Qt.UserRole + 2
 SECTION_ICONS = {"dashboard": "dashboard", "nem": "truck", "backorder": "follow_up", "ready": "inventory", "aging": "alert_shield", "gr": "receipt", "dropship": "purchase",
-                 "returns": "inventory"}
+                 "returns": "inventory", "rfq": "calendar"}
 THEME_OPTIONS = (("light", "Light"), ("dark", "Dark"))
 THEME_ICONS = {"light": "sun", "dark": "moon"}
 

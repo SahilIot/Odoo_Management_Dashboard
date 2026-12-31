@@ -8,7 +8,8 @@ from desktop.api.models import _mapping, _need
 
 RECEIPT_MODEL = "stock.picking"
 ALERT_MODEL = "quality.alert"
-LINKABLE_MODELS = (RECEIPT_MODEL, ALERT_MODEL)       # the only record types the desktop will ever open in the source system
+ORDER_MODEL = "purchase.order"
+LINKABLE_MODELS = (RECEIPT_MODEL, ALERT_MODEL, ORDER_MODEL)       # the only record types the desktop will ever open in the source system
 MAX_ID = 2_147_483_647
 LINK_UNAVAILABLE_TEXT = "This link could not be verified, so it is disabled."
 

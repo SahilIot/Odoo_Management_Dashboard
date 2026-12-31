@@ -17,7 +17,7 @@ from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FA
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
 from app.sync import alert_coverage, alert_tracking, lease, ready_history, ready_tracking
 from app.sync import reconcile as reconciliation
-from app.sync.approved_fields import (BACKFILL_FILTERS, RECONCILE_MODELS, SCOPE_FILTERS, SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY,
+from app.sync.approved_fields import (BACKFILL_FILTERS, RECONCILE_MODELS, SCOPE_FILTERS, START_FILTERS, SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY,
                                       SYNC_MODELS as ALLOWED_MODELS)
 from app.sync.lease import LeaseLost
 from app.sync.reconcile import Approval
@@ -31,6 +31,9 @@ KIND, KIND_OPEN_RECEIPTS = "kind", "open_receipts"      # label of an hourly rec
 KIND_BACKFILL = "backfill"                             # label of the one-time read of one added operation type
 BACKFILL = "backfilled"                                # which added type a run has read completely: that read itself, or any full read after it
 MAX_BACKFILL_RECORDS = 5_000                           # far more than the type holds; a larger answer means the filter is not what was approved
+KIND_START = "start"                                   # label of the small first read of a model in START_FILTERS
+START = "started"                                      # which part and fields that read covered
+MAX_START_RECORDS = 20_000                             # far more than are open at a time
 FULL_READ_OFF = "full_read_off"                        # error of a list that needs a full read during a start with --no-daily-check
 DATABASE = "database"                                  # label: the Odoo database an automatic run has read
 ORIGIN, AUTOMATIC = "origin", "automatic"              # label of the runs the scheduler started; manual runs have none
@@ -47,6 +50,9 @@ def scope_of(model: str, fields: tuple[str, ...]) -> str:
 
 def backfill_of(model: str) -> str:
     return hashlib.sha256(json.dumps(BACKFILL_FILTERS[model]).encode()).hexdigest()[:16]
+
+def start_of(model: str) -> str:
+    return hashlib.sha256(json.dumps([START_FILTERS[model], list(APPROVED_FIELDS[model])]).encode()).hexdigest()[:16]
 
 def shifted(odoo_time: str, by: timedelta) -> str:
     return (datetime.strptime(odoo_time, ODOO_DATE_FORMAT) + by).strftime(ODOO_DATE_FORMAT)
@@ -179,7 +185,8 @@ class SyncService:
             state = s.get(SyncState, (SOURCE_TEST, model))
             wm = state.watermark_write_date if state and valid_odoo_datetime(state.watermark_write_date) else None
         mode = MODE_INCREMENTAL if (wm and not force_full) else MODE_FULL
-        if mode == MODE_FULL and not self._full_reads:
+        never_full = model in START_FILTERS and self._label.get(ORIGIN) == AUTOMATIC
+        if mode == MODE_FULL and (never_full or not self._full_reads):
             raise SyncRefused("Full reads are switched off.")
         t0 = time.perf_counter()
         run_id = self._start_run(model, mode, due)
@@ -193,7 +200,7 @@ class SyncService:
             validate_approved_fields(model, fields, catalog)
             self._store_catalog(run_id, model, catalog)
             if mode == MODE_INCREMENTAL and not (catalog.get("write_date") and catalog["write_date"].type == "datetime"):
-                if not self._full_reads:
+                if never_full or not self._full_reads:
                     raise ProviderError(FULL_READ_OFF, "This list needs a full read, and full reads are switched off.")
                 mode, wm = MODE_FULL, None  # no reliable modification timestamp: fall back to a full pass
             status = self._run_pages(run_id, model, fields, mode, wm, counts, catalog)
@@ -252,24 +259,53 @@ class SyncService:
             catalog = self._provider.discover_fields(model)
             validate_approved_fields(model, fields, catalog)
             validate_backfill_fields(model, catalog)
-            after_id, more = 0, True
-            while more:
-                if counts["records_seen"] >= MAX_BACKFILL_RECORDS:
-                    raise ProviderError("limit", "The operation type holds more records than this small read may take.")
-                page = self._provider.fetch_backfill(model, fields, after_id=after_id, limit=self._page_size)
-                counts["pages_fetched"] += 1
-                ids, more = [r["id"] for r in page.records], page.has_more
-                if any(a >= b for a, b in zip([after_id] + ids, ids)) or (more and not ids):
-                    raise ProviderError("bad_response", "The records did not arrive in order.")
-                if ids:
-                    self._store_page(run_id, model, fields, page.records, counts, only_changes=True)
-                    after_id = ids[-1]
-                else:
-                    self._heartbeat(run_id)
+            self._small_read(run_id, model, fields, self._provider.fetch_backfill, MAX_BACKFILL_RECORDS, counts)
             self._close_run(run_id, model, MODE_INCREMENTAL, STATUS_SUCCESS, counts, None, None, label={**label, BACKFILL: backfill_of(model)})
             return self._finished(run_id, model, MODE_INCREMENTAL, STATUS_SUCCESS, counts, None, t0)
         except Exception as exc:
             return self._stopped(run_id, model, MODE_INCREMENTAL, counts, exc, t0)
+
+    def read_start(self, model: str, *, due: Callable[[Session], bool] | None = None) -> SyncResult:
+        t0 = time.perf_counter()
+        label = {KIND: KIND_START}
+        run_id = self._start_run(model, MODE_INCREMENTAL, due, label)
+        safe_log.log_event("sync", 20, "sync_started", model=model, mode=MODE_INCREMENTAL, run_id=run_id)
+        counts = {"pages_fetched": 0, "records_seen": 0, "records_inserted": 0, "records_updated": 0}
+        try:
+            fields = tuple(self._approved.get(model, ()))
+            catalog = self._provider.discover_fields(model)
+            validate_approved_fields(model, fields, catalog)
+            self._store_catalog(run_id, model, catalog)
+            began, fallback = time.monotonic(), (self._clock() - self._overlap).astimezone(timezone.utc).strftime(ODOO_DATE_FORMAT)
+            newest = self._small_read(run_id, model, fields, self._provider.fetch_start, MAX_START_RECORDS, counts)
+            with self._sf() as s:
+                state = s.get(SyncState, (SOURCE_TEST, model))
+                known = state is not None and valid_odoo_datetime(state.watermark_write_date)
+            if not known:                                              # an earlier time stays: records that left the part since then are still to be read
+                self._watermarks[run_id] = shifted(newest, -timedelta(seconds=math.ceil(time.monotonic() - began))) if newest else fallback
+            self._close_run(run_id, model, MODE_INCREMENTAL, STATUS_SUCCESS, counts, None, None, label={**label, START: start_of(model)}, covers_model=True)
+            return self._finished(run_id, model, MODE_INCREMENTAL, STATUS_SUCCESS, counts, None, t0)
+        except Exception as exc:
+            return self._stopped(run_id, model, MODE_INCREMENTAL, counts, exc, t0)
+
+    def _small_read(self, run_id: int, model: str, fields: tuple[str, ...], fetch: Callable, most: int, counts: dict) -> str:
+        # Every page of a small fixed part of a model; returns the newest modification time it holds.
+        after_id, more, newest = 0, True, ""
+        while more:
+            if counts["records_seen"] >= most:
+                raise ProviderError("limit", "There are more records than this small read may take.")
+            page = fetch(model, fields, after_id=after_id, limit=self._page_size)
+            counts["pages_fetched"] += 1
+            ids, more = [r["id"] for r in page.records], page.has_more
+            if any(a >= b for a, b in zip([after_id] + ids, ids)) or (more and not ids):
+                raise ProviderError("bad_response", "The records did not arrive in order.")
+            newest = max([newest, *(r["write_date"] for r in page.records if valid_odoo_datetime(r.get("write_date")))])
+            if ids:
+                self._store_page(run_id, model, fields, page.records, counts, only_changes=True)
+                after_id = ids[-1]
+            else:
+                self._heartbeat(run_id)
+        return newest
 
     def _finished(self, run_id, model, mode, status, counts, history, t0) -> SyncResult:
         safe_log.log_event("sync", 20 if status == STATUS_SUCCESS else 30, "sync_finished", model=model, mode=mode,
@@ -293,7 +329,7 @@ class SyncService:
 
     def _close_run(self, run_id: int, model: str, mode: str, status: str, counts: dict, report: dict | None,
                    approval: Approval | None, history: "ready_history.HistoryReport | None" = None, *, scope: str | None = None,
-                   label: dict | None = None) -> None:
+                   label: dict | None = None, covers_model: bool | None = None) -> None:
         with self._sf() as s:
             try:
                 self._fence(s, run_id)
@@ -319,7 +355,7 @@ class SyncService:
                     if mode == MODE_FULL:
                         alert_coverage.record(s, run_id)
                 s.flush()
-                self._finish_in(s, run_id, model, status, counts, covers_model=label is None)
+                self._finish_in(s, run_id, model, status, counts, covers_model=label is None if covers_model is None else covers_model)
                 s.commit()
             except Exception:
                 s.rollback()

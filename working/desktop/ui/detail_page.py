@@ -2,7 +2,7 @@
 from __future__ import annotations
 from typing import Mapping
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from desktop.ui.components import Dropdown, IconTile, SearchField
 from desktop.ui.table_section import ANY, SERVICE_ORDER, TableSection, View
@@ -13,6 +13,7 @@ from desktop.ui.widgets import StatusChip, Themed
 Tokens = Mapping[str, object]
 
 ENVIRONMENT_LABEL = "Environment label: TEST (configured, not independently verified)."
+ALL_VENDORS = "All vendors"
 CACHED_NOTE = "Cached from the last synchronisation, not a live Odoo query."
 
 class FilterBar(QWidget, Themed):
@@ -41,6 +42,13 @@ class FilterBar(QWidget, Themed):
         self.search.searched.connect(self._emit)
         row.addWidget(self.search, 3)
         self.status = self._dropdown(section.STATUS_FILTER)
+        self.vendor = self._dropdown((section.VENDOR_FILTER, ((ANY, ALL_VENDORS),)) if section.VENDOR_FILTER else None)
+        if self.vendor is not None:                             # vendor names can be long: the box stays narrow, its open list does not
+            self.vendor.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            self.vendor.setMinimumContentsLength(14)
+            self.vendor.view().setMinimumWidth(320)
+            self.vendor.view().setTextElideMode(Qt.ElideRight)
+            section.updated.connect(lambda: self.offer_vendors(section.vendor_options()))
         self.dates = self._dropdown(section.DATE_FILTER)
         self.order = self._dropdown(("Sort by", section.ORDERS) if section.ORDERS else None)
         self.clear_button = QPushButton("Clear")
@@ -49,7 +57,7 @@ class FilterBar(QWidget, Themed):
         self.clear_button.setCursor(Qt.PointingHandCursor)
         self.clear_button.clicked.connect(self.reset)
         self.clear_button.hide()
-        for box in (self.status, self.dates):
+        for box in (self.status, self.vendor, self.dates):
             if box is not None:
                 row.addWidget(box, 0)
         row.addWidget(self.clear_button, 0)
@@ -70,7 +78,24 @@ class FilterBar(QWidget, Themed):
 
     def view(self) -> View:
         return View(self.search.text().strip(), self.status.key if self.status else ANY, self.dates.key if self.dates else ANY,
-                    self.order.key if self.order else SERVICE_ORDER, self.company.key, self.group.key if self.group else ANY)
+                    self.order.key if self.order else SERVICE_ORDER, self.company.key, self.vendor.key if self.vendor else ANY,
+                    self.group.key if self.group else ANY)
+
+    def offer_vendors(self, options: tuple[tuple[str, str], ...] | None) -> None:
+        if options is None:
+            return
+        chosen, name = self.vendor.key, self.vendor.currentText()
+        wanted = [(ANY, ALL_VENDORS), *options]
+        if chosen not in dict(wanted):
+            wanted.append((chosen, name))
+        if wanted == [(str(self.vendor.itemData(i)), self.vendor.itemText(i)) for i in range(self.vendor.count())]:
+            return
+        self.vendor.blockSignals(True)                          # another set of choices is not another choice
+        self.vendor.clear()
+        for key, label in wanted:
+            self.vendor.addItem(label, key)
+        self.vendor.setCurrentIndex(self.vendor.findData(chosen))
+        self.vendor.blockSignals(False)
 
     def reset(self) -> None:
         self._set()
@@ -88,7 +113,7 @@ class FilterBar(QWidget, Themed):
     def _set(self, group: str = ANY) -> None:
         self._quiet = True
         self.search.clear()
-        for box in (self.company, self.status, self.dates, self.order):
+        for box in (self.company, self.status, self.vendor, self.dates, self.order):
             if box is not None:
                 box.setCurrentIndex(0)
         if self.group is not None:

@@ -6,13 +6,16 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 from app.models.sync import (MODE_FULL, SOURCE_TEST, STATUS_FAILED, STATUS_PARTIAL, STATUS_RUNNING, STATUS_SUCCESS, SyncLease, SyncRun, SyncState)
 from app.models.tracking import READY_STATE, PickingReadyTracking
+from app.sync.approved_fields import START_FILTERS
 from app.sync.autosync_settings import TEST_DATABASE, AutoSyncSettings
 from app.sync.lease import db_now
-from app.sync.service import AUTOMATIC, BACKFILL, FULL_READ_OFF, KIND, KIND_BACKFILL, DATABASE, KIND_OPEN_RECEIPTS, ORIGIN, SCOPE, backfill_of
+from app.sync.odoo_provider import valid_odoo_datetime
+from app.sync.service import AUTOMATIC, BACKFILL, FULL_READ_OFF, KIND, KIND_BACKFILL, DATABASE, KIND_OPEN_RECEIPTS, ORIGIN, SCOPE, START, backfill_of, start_of
 
-RECEIPTS, QUALITY = "receipts", "quality"
-AREAS: dict[str, tuple[str, ...]] = {RECEIPTS: ("stock.picking", "stock.move"), QUALITY: ("quality.alert.stage", "quality.alert")}
-MODELS = AREAS[RECEIPTS] + AREAS[QUALITY]
+RECEIPTS, QUALITY, ORDERS = "receipts", "quality", "orders"
+AREAS: dict[str, tuple[str, ...]] = {RECEIPTS: ("stock.picking", "stock.move"), QUALITY: ("quality.alert.stage", "quality.alert"), ORDERS: tuple(START_FILTERS)}
+MODELS = AREAS[RECEIPTS] + AREAS[QUALITY] + AREAS[ORDERS]
+FULL_MODELS = tuple(m for m in MODELS if m not in START_FILTERS)      # read completely once, and again every day
 STOPPED = "stopped"                                    # a run that ended because nobody needed it any more: not a failure
 BLOCKING = frozenset({"auth_failed", "access_denied", "bad_configuration", "insecure_transport"})      # retrying cannot help
 SLOW_RETRY = frozenset({"tls_failed", "host_unresolved"})
@@ -65,6 +68,11 @@ def backfilled(session: Session, model: str) -> bool:
     return session.scalar(select(SyncRun.id).where(*_all_of(model), SyncRun.status == STATUS_SUCCESS, SyncRun.reconcile_report[BACKFILL].as_string() == backfill_of(model))
                           .order_by(SyncRun.id.desc()).limit(1)) is not None
 
+def started(session: Session, model: str) -> bool:      # the small first read is done, with today's part and fields, and changes can be read from there
+    state = session.get(SyncState, (SOURCE_TEST, model), populate_existing=True)
+    return state is not None and valid_odoo_datetime(state.watermark_write_date) and session.scalar(select(SyncRun.id).where(
+        *_all_of(model), SyncRun.status == STATUS_SUCCESS, SyncRun.reconcile_report[START].as_string() == start_of(model)).limit(1)) is not None
+
 def newest(session: Session, model: str) -> SyncRun | None:
     return session.scalar(select(SyncRun).where(*_of(model), SyncRun.status != STATUS_RUNNING).order_by(SyncRun.id.desc()).limit(1))
 
@@ -82,6 +90,8 @@ def _failures(session: Session, *models: str) -> tuple[int, SyncRun | None]:
 
 def blocked_by(session: Session, since: datetime | None) -> str | None:
     _, run = _failures(session, *MODELS)
+    if run is not None and run.model in START_FILTERS and run.error_code == "access_denied":
+        return None                                     # the account may read everything else: only this model waits
     if run is None or run.error_code not in BLOCKING or (since is not None and run.started_at < since):
         return None
     return run.error_code if (run.reconcile_report or {}).get(ORIGIN) == AUTOMATIC else None      # a mistyped key in a manual run stops nothing
@@ -94,7 +104,7 @@ def of_other_database(session: Session) -> bool:
 
 def retry_at(session: Session, model: str) -> datetime | None:
     times = []
-    for models in (MODELS, (model,)):
+    for models in (FULL_MODELS, (model,)):              # a failure of the purchase orders alone delays only them
         count, run = _failures(session, *models)
         if run is not None:
             wait = LAST_RETRY if run.error_code in SLOW_RETRY else min(FIRST_RETRY * 2 ** min(count - 1, 10), LAST_RETRY)
@@ -157,7 +167,9 @@ def versions(session: Session) -> dict[str, int]:
     return out
 
 def last_success(session: Session) -> datetime | None:   # of the area that is furthest behind; None until every one was read completely once
-    done = [s.last_success_at if s is not None else None for s in (session.get(SyncState, (SOURCE_TEST, m), populate_existing=True) for m in MODELS)]
+    # A model that starts with a small read of its own does not make the others look unread before that: its card says so.
+    at = {m: s.last_success_at if s is not None else None for m, s in ((m, session.get(SyncState, (SOURCE_TEST, m), populate_existing=True)) for m in MODELS)}
+    done = [t for m, t in at.items() if t is not None or m not in START_FILTERS]
     return None if any(d is None for d in done) else min(done)
 
 def _area_of(model: str) -> str:
@@ -186,7 +198,7 @@ def summary(session: Session, settings: AutoSyncSettings, now: datetime, *, sinc
         times = []
         for model in MODELS:
             covered, wait = last_covered(session, model), retry_at(session, model)
-            if covered is None and not settings.daily_check:           # it needs a complete read, and this start makes none
+            if covered is None and not settings.daily_check and (model not in START_FILTERS or oldest_success is None):           # it needs a complete read, and this start makes none
                 continue
             due = covered + settings.interval if covered is not None else now
             times.append(max(due, wait) if wait is not None else due)
@@ -198,8 +210,8 @@ def summary(session: Session, settings: AutoSyncSettings, now: datetime, *, sinc
                                   .order_by(SyncRun.id.desc()).limit(1))
     note = settings.problem if settings.enabled and settings.problem else None if settings.enabled else SWITCHED_OFF
     if automatic and oldest_success is None:
-        done = sum(last_covered(session, m) is not None for m in MODELS)
-        note = FIRST_READ_OFF if not settings.daily_check else FIRST_READ_GOES_ON.format(done=done, all=len(MODELS)) if done and problem is None else None
+        done = sum(last_covered(session, m) is not None for m in FULL_MODELS)
+        note = FIRST_READ_OFF if not settings.daily_check else FIRST_READ_GOES_ON.format(done=done, all=len(FULL_MODELS)) if done and problem is None else None
     if blocked is not None:
         note = MESSAGES.get(blocked, OTHER_MESSAGE) + " Automatic sync has stopped until the backend is restarted with a corrected configuration."
     if other:

@@ -76,11 +76,12 @@ class View:
     dates: str = ANY
     order: str = SERVICE_ORDER
     company: str = ANY                                  # asked of the service, which filters, counts and pages by it
+    vendor: str = ANY
     group: str = ANY                                    # likewise: which of a section's separate lists (ANY is the usual one)
 
     @property
     def narrows(self) -> bool:
-        return bool(self.text) or self.status != ANY or self.dates != ANY
+        return bool(self.text) or self.status != ANY or self.dates != ANY or self.vendor != ANY
 
     @property
     def active(self) -> bool:
@@ -152,6 +153,7 @@ class TableSection(QWidget, Themed):
     SEARCH_HINT = "Search reference, order or supplier"
     COMPANIES: tuple[tuple[str, str], ...] = COMPANY_OPTIONS                 # a section of one company offers only that one
     STATUS_FILTER: tuple[str, tuple[tuple[str, str], ...]] | None = None     # (name, options); each option key is what ``status_of`` returns
+    VENDOR_FILTER: str | None = None                                         # its name; the options come from ``vendor_options``
     GROUP_FILTER: tuple[str, tuple[tuple[str, str], ...]] | None = None      # (name, options); answered by the service, see View.group
     DATE_FILTER: tuple[str, tuple[tuple[str, str], ...]] | None = None
     ORDERS: tuple[tuple[str, str], ...] = ()                                 # the first one is the service's own order
@@ -273,6 +275,12 @@ class TableSection(QWidget, Themed):
 
     def status_of(self, record: Any) -> str:
         return ANY
+
+    def vendor_of(self, record: Any) -> str:
+        return ANY
+
+    def vendor_options(self) -> tuple[tuple[str, str], ...] | None:            # (key, name) of every vendor in the list; None: not known at the moment
+        return None
 
     def date_of(self, record: Any) -> str | None:
         return None
@@ -455,6 +463,8 @@ class TableSection(QWidget, Themed):
             found = [r for r in found if all(w in " ".join(c.text for c in self.cells(r)).casefold() for w in words)]
         if view.status != ANY:
             found = [r for r in found if self.status_of(r) == view.status]
+        if view.vendor != ANY:
+            found = [r for r in found if self.vendor_of(r) == view.vendor]
         if view.dates != ANY:
             now = datetime.now(timezone.utc).replace(tzinfo=None)
             found = [r for r in found if self._date_matches(self.date_of(r), now)]

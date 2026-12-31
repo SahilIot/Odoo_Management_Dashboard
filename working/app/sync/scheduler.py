@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core import log as safe_log
 from app.models.sync import SOURCE_TEST, STATUS_FAILED, STATUS_RUNNING, STATUS_SUCCESS, OdooRecord, SyncRun, SyncState
 from app.sync import activity, lease, status
-from app.sync.approved_fields import BACKFILL_FILTERS, OPEN_RECEIPT_TYPES, RECONCILE_MODELS, SYNC_APPROVED_FIELDS
+from app.sync.approved_fields import BACKFILL_FILTERS, OPEN_RECEIPT_TYPES, RECONCILE_MODELS, START_FILTERS, SYNC_APPROVED_FIELDS
 from app.sync.autosync_settings import AutoSyncSettings
 from app.sync.lease import LeaseLost
 from app.sync.odoo_https import OdooHttpsHistoryReader, OdooHttpsReader, tls_context
@@ -26,7 +26,7 @@ FULL_AFTER_ARRIVAL = timedelta(minutes=10) # users get fresh data first, then th
 MAX_PAGES, MAX_RECORDS = 6000, 300_000
 PICKING = "stock.picking"
 CLOSED_STATES = ("done", "cancel")
-QUICK, RECHECK, FULL, BACKFILL = "changes", "open_receipts", "full", "backfill"
+QUICK, RECHECK, FULL, BACKFILL, START = "changes", "open_receipts", "full", "backfill", "start"
 
 @dataclass(frozen=True)
 class Job:
@@ -66,7 +66,7 @@ def _long_job(session: Session, settings: AutoSyncSettings, now: datetime, activ
         return Job(RECHECK, PICKING), (checked + settings.open_receipts_interval if checked is not None else arrived or now)
     if not settings.daily_check or arrived is None or now - arrived < FULL_AFTER_ARRIVAL:
         return None
-    for model in status.MODELS:
+    for model in status.FULL_MODELS:
         at, scope = status.last_full(session, model)
         outdated = model in RECONCILE_MODELS and scope != scope_of(model, tuple(SYNC_APPROVED_FIELDS[model]))
         if (at is None or outdated or now - at >= settings.full_interval) and not waiting(model, True):
@@ -82,7 +82,7 @@ def _backfill_job(session: Session, now: datetime) -> Job | None:
     return None
 
 def _last_long_start(session: Session) -> datetime | None:
-    return max(filter(None, (status.last_recheck(session, PICKING), *(status.last_full(session, m)[0] for m in status.MODELS))), default=None)
+    return max(filter(None, (status.last_recheck(session, PICKING), *(status.last_full(session, m)[0] for m in status.FULL_MODELS))), default=None)
 
 def next_job(session: Session, settings: AutoSyncSettings, now: datetime, active: activity.Activity) -> Job | None:
     def waiting(model: str) -> bool:
@@ -102,6 +102,10 @@ def next_job(session: Session, settings: AutoSyncSettings, now: datetime, active
         covered = status.last_covered(session, model)
         newest = status.newest(session, model)
         wanted = asked is not None and (newest is None or newest.started_at < asked) and (covered is None or covered < asked)
+        if model in START_FILTERS and not status.started(session, model):  # its small first read; never a full one
+            if wanted or not waiting(model):
+                return Job(START, model)
+            continue
         if not settings.daily_check and (state is None or covered is None or not valid_odoo_datetime(state.watermark_write_date)):
             continue                                                        # it needs a full read: left alone until a start without --no-daily-check
         if state is None or state.watermark_write_date is None or covered is None:
@@ -229,6 +233,8 @@ class AutoSync:
                 return service.recheck(job.model, ids, due=due)
             if job.kind == BACKFILL:
                 return service.backfill(job.model, due=due)
+            if job.kind == START:
+                return service.read_start(job.model, due=due)
             return service.sync_model(job.model, force_full=job.kind == FULL, reconcile=job.kind == FULL, due=due)
         except SyncRefused:                                                # a manual sync is running, or it has just done this job
             return None

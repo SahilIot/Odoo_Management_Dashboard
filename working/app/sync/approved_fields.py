@@ -2,7 +2,10 @@
 from __future__ import annotations
 ALLOWED_MODELS: tuple[str, ...] = ("purchase.order", "project.task", "maintenance.request", "quality.alert", "helpdesk.ticket",)
 PURCHASE_ORDER_APPROVED_FIELDS: tuple[str, ...] = ("id", "name", "partner_id", "date_order", "date_planned", "user_id", "state", "amount_total", "currency_id",
-    "write_date",)
+    "write_date", "create_date", "company_id",)
+RFQ_STATES: tuple[str, ...] = ("draft", "sent")          # shown in Odoo as "RFQ" and "RFQ Sent"
+# Models of which only this part is ever read from the beginning; after that only changed records are. The automatic sync never reads one completely.
+START_FILTERS: dict[str, list] = {"purchase.order": [["state", "in", list(RFQ_STATES)]]}
 
 APPROVED_FIELDS: dict[str, tuple[str, ...]] = {model: () for model in ALLOWED_MODELS}
 APPROVED_FIELDS["purchase.order"] = PURCHASE_ORDER_APPROVED_FIELDS
@@ -80,7 +83,7 @@ SYNC_MODELS: tuple[str, ...] = ALLOWED_MODELS + RECEIPT_MODELS + ("quality.alert
 SYNC_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {**APPROVED_FIELDS, **RECEIPT_APPROVED_FIELDS, **QUALITY_APPROVED_FIELDS}
 SYNC_DOMAIN_FILTERS: dict[str, list] = {**RECEIPT_DOMAIN_FILTERS, **QUALITY_DOMAIN_FILTERS}
 SCOPE_FILTERS: dict[str, list] = {**SYNC_DOMAIN_FILTERS, "stock.picking": RECEIPT_BASE_FILTER}
-ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {"purchase.order": {"partner_id": "res.partner", "user_id": "res.users", "currency_id": "res.currency"},}
+ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {"purchase.order": {"partner_id": "res.partner", "user_id": "res.users", "currency_id": "res.currency", "company_id": "res.company"},}
 SYNC_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {**ID_AND_NAME_ONLY, **RECEIPT_ID_AND_NAME_ONLY, **QUALITY_ID_AND_NAME_ONLY}
 MAX_DISPLAY_NAME_LENGTH = 512
 FIELD_NAME_LENGTH_LIMITS: dict[tuple[str, str], int] = {("stock.picking", "purchase_id"): 2048, ("stock.move", "purchase_line_id"): 2048,("stock.move", "product_id"): 2048}

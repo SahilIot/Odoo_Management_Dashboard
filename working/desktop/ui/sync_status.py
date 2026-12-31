@@ -121,7 +121,7 @@ MANUAL = ("Auto-sync off", "neutral", "info")            # nothing refreshes the
 PROBLEMS = ("warning", "overdue")
 ANSWERS = {sm.REQUESTED: "A new sync was requested.", sm.RUNNING: "A sync is already running; this one is shared by everybody.",
            sm.RECENT: "Odoo was read less than a minute ago, so no new sync was started.", sm.UNAVAILABLE: "Refresh showed the stored data again; no Odoo sync was started."}
-AREA_NAMES = {sm.RECEIPTS: "receipts", sm.QUALITY: "quality alerts"}
+AREA_NAMES = {sm.RECEIPTS: "receipts", sm.QUALITY: "quality alerts", sm.ORDERS: "purchase orders"}
 
 def look_of(status: sm.SyncStatus | None) -> tuple[str, str, str]:
     if status is None:

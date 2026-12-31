@@ -25,7 +25,7 @@ class SyncStatusOut(BaseModel):
     note: str | None
     last_success: str | None
     next_at: str | None
-    running: Literal["receipts", "quality"] | None
+    running: Literal["receipts", "quality", "orders"] | None
     seen: int
     expected: int | None
     inserted: int

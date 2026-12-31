@@ -6,7 +6,7 @@ from typing import Any, Protocol
 
 from app.sync.approved_fields import (BACKFILL_CHECK_FIELDS, BACKFILL_FILTERS, BACKFILL_RECORDS, FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, JSON_FIELDS, SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS,
                                       SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY as ID_AND_NAME_ONLY,
-                                      RECONCILE_MODELS, SYNC_MODELS as ALLOWED_MODELS, TECHNICAL_FIELDS, restrict_json_value, restrict_relation_value)
+                                      RECONCILE_MODELS, START_FILTERS, SYNC_MODELS as ALLOWED_MODELS, TECHNICAL_FIELDS, restrict_json_value, restrict_relation_value)
 from app.sync.approved_fields import FIELD_NAME_LENGTH_LIMITS, MAX_DISPLAY_NAME_LENGTH
 from app.sync.provider import FieldInfo, Page, ProviderError
 
@@ -162,6 +162,19 @@ class OdooReadOnlyProvider:
         found = [restrict_relations(model, {k: v for k, v in r.items() if k not in BACKFILL_CHECK_FIELDS[model]}) for r in rows[:limit]]
         return Page(records=found, has_more=len(rows) > limit)
 
+    def fetch_start(self, model: str, fields: tuple[str, ...], *, after_id: int, limit: int) -> Page:
+        own = START_FILTERS.get(model)
+        if own is None or not _plain_int(after_id, 0) or not _plain_int(limit, 1) or limit > MAX_PAGE_SIZE:
+            raise _bad_request()
+        enforce_approved_list(model, fields)
+        domain = [*([name, operator, list(values)] for name, operator, values in own), ["id", ">", after_id]]
+        rows = self._call(model, "search_read", [domain], {"fields": list(dict.fromkeys([*fields, "id"])), "limit": limit + 1, "order": ORDER_FULL})
+        if not isinstance(rows, list) or any(not isinstance(r, dict) or not _plain_int(r.get("id"), after_id + 1) for r in rows):
+            raise ProviderError("bad_response", "Unexpected record response.")
+        if any(r.get(name) not in values for name, _, values in own for r in rows):
+            raise ProviderError("bad_response", "A record outside the requested part was returned.")
+        return Page(records=[restrict_relations(model, r) for r in rows[:limit]], has_more=len(rows) > limit)
+
 def _name_of(value: Any) -> str | None:
     try:
         pair = restrict_relation_value(value)
@@ -227,9 +240,9 @@ def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
     fields, limit, order = kwargs["fields"], kwargs["limit"], kwargs["order"]
     if not isinstance(fields, list) or not fields or len(set(fields)) != len(fields):
         raise _bad_request()
-    domain, own = args[0], BACKFILL_FILTERS.get(model)
-    small = own is not None and isinstance(domain, list) and len(domain) == len(own) + 1 and domain[:-1] == own      # one operation type after an id
-    checks = BACKFILL_CHECK_FIELDS[model] if small else {}
+    domain, own = args[0], BACKFILL_FILTERS.get(model) or START_FILTERS.get(model)
+    small = own is not None and isinstance(domain, list) and len(domain) == len(own) + 1 and domain[:-1] == own      # one operation type, or the part a model starts with, after an id
+    checks = BACKFILL_CHECK_FIELDS.get(model, {}) if small else {}
     if not all(name in fields for name in checks):
         raise _bad_request()
     enforce_approved_list(model, tuple(f for f in fields if f not in checks))

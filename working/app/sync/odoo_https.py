@@ -12,14 +12,14 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 from xml.parsers.expat import ExpatError
 from app.config import TEST_ODOO_URL
-from app.sync.approved_fields import QUALITY_MODELS, RECEIPT_MODELS
+from app.sync.approved_fields import QUALITY_MODELS, RECEIPT_MODELS, START_FILTERS
 from app.sync.autosync_settings import TEST_DATABASE
 from app.sync.odoo_provider import MAX_PAGE_SIZE, validate_request
 from app.sync.provider import ProviderError
 from app.sync.ready_history import HistoryMessage
 from app.sync.rpc_transport import build_tls_context
 
-MODELS = frozenset(RECEIPT_MODELS + QUALITY_MODELS)          # what the dashboard shows, and nothing else
+MODELS = frozenset((*RECEIPT_MODELS, *QUALITY_MODELS, *START_FILTERS))          # what the dashboard shows, and nothing else
 METHODS = frozenset({"fields_get", "search_read"})
 COMMON_PATH, OBJECT_PATH, JSONRPC_PATH = "/xmlrpc/2/common", "/xmlrpc/2/object", "/jsonrpc"
 MESSAGE_MODEL = "mail.message"

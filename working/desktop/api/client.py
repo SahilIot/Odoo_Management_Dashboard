@@ -4,7 +4,7 @@ import threading
 from typing import Any
 import httpx
 from desktop.api import (aging_models, backorder_models, dropship_models, gr_models, incoming_models, material_return_models, models, nem_models, overview_models,
-                         sync_models)
+                         rfq_models, sync_models)
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
 from desktop.config import DEFAULT_BACKEND_URL, is_loopback_host, validate_backend_url
@@ -148,7 +148,7 @@ class ApiClient:
     def request_sync(self) -> tuple[str, sync_models.SyncStatus]:
         return sync_models.parse_refresh(self._request("POST", "/sync/refresh"))
 
-    #  the dashboard overview: the seven lists together (read-only)
+    #  the dashboard overview: the eight lists together (read-only)
     def get_overview(self) -> overview_models.Overview:
         return overview_models.parse_overview(self._request("GET", "/purchases/overview"))
 
@@ -176,6 +176,12 @@ class ApiClient:
         if dates is not None:
             params["dates"] = dates
         return backorder_models.parse_backorder_page(self._request("GET", "/purchases/receipts/backorders", params=params))
+
+    def list_overdue_rfqs(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> rfq_models.RfqPage:
+        if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
+            raise RejectedRequest()
+        params = self._list_params(page, page_size, company)
+        return rfq_models.parse_rfq_page(self._request("GET", "/purchases/orders/overdue-rfqs", params=params))
 
     def list_dropship_delayed(self, *, page: int = 1, page_size: int = 25, company: str | None = None) -> dropship_models.DropshipPage:
         if type(page) is not int or page < 1 or type(page_size) is not int or not 1 <= page_size <= RECEIPT_MAX_PAGE_SIZE:
