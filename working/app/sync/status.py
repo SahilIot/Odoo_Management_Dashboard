@@ -10,7 +10,7 @@ from app.sync.approved_fields import START_FILTERS
 from app.sync.autosync_settings import TEST_DATABASE, AutoSyncSettings
 from app.sync.lease import db_now
 from app.sync.odoo_provider import valid_odoo_datetime
-from app.sync.service import AUTOMATIC, BACKFILL, FULL_READ_OFF, KIND, KIND_BACKFILL, DATABASE, KIND_OPEN_RECEIPTS, ORIGIN, SCOPE, START, backfill_of, start_of
+from app.sync.service import ADDED_KINDS, AUTOMATIC, BACKFILL, FULL_READ_OFF, JOB_WORK, KIND, DATABASE, KIND_OPEN_RECEIPTS, NEI_JOB_WORK, ORIGIN, SCOPE, START, backfill_of, job_work_of, nei_job_work_of, start_of
 
 RECEIPTS, QUALITY, ORDERS = "receipts", "quality", "orders"
 AREAS: dict[str, tuple[str, ...]] = {RECEIPTS: ("stock.picking", "stock.move"), QUALITY: ("quality.alert.stage", "quality.alert"), ORDERS: tuple(START_FILTERS)}
@@ -43,7 +43,7 @@ def _covers_model():                                   # every run except the ho
     return or_(_kind().is_(None), _kind() != KIND_OPEN_RECEIPTS)
 
 def _regular():                                        # the one-time read of an added type never delays, blocks or colours the other syncs
-    return or_(_kind().is_(None), _kind() != KIND_BACKFILL)
+    return or_(_kind().is_(None), _kind().not_in(ADDED_KINDS))
 
 def _all_of(model: str):
     return SyncRun.source_environment == SOURCE_TEST, SyncRun.model == model
@@ -64,9 +64,18 @@ def last_recheck(session: Session, model: str) -> datetime | None:
     return session.scalar(select(SyncRun.started_at).where(*_of(model), SyncRun.status == STATUS_SUCCESS, _kind() == KIND_OPEN_RECEIPTS)
                           .order_by(SyncRun.id.desc()).limit(1))
 
-def backfilled(session: Session, model: str) -> bool:
-    return session.scalar(select(SyncRun.id).where(*_all_of(model), SyncRun.status == STATUS_SUCCESS, SyncRun.reconcile_report[BACKFILL].as_string() == backfill_of(model))
+def _read_once(session: Session, model: str, marker: str, part: str) -> bool:
+    return session.scalar(select(SyncRun.id).where(*_all_of(model), SyncRun.status == STATUS_SUCCESS, SyncRun.reconcile_report[marker].as_string() == part)
                           .order_by(SyncRun.id.desc()).limit(1)) is not None
+
+def backfilled(session: Session, model: str) -> bool:
+    return _read_once(session, model, BACKFILL, backfill_of(model))
+
+def job_work_read(session: Session, model: str) -> bool:
+    return _read_once(session, model, JOB_WORK, job_work_of(model))
+
+def nei_job_work_read(session: Session, model: str) -> bool:
+    return _read_once(session, model, NEI_JOB_WORK, nei_job_work_of(model))
 
 def started(session: Session, model: str) -> bool:      # the small first read is done, with today's part and fields, and changes can be read from there
     state = session.get(SyncState, (SOURCE_TEST, model), populate_existing=True)
@@ -151,7 +160,7 @@ def _version(session: Session, model: str) -> int:
     first_of = lambda *where: session.scalar(select(func.min(SyncRun.id)).where(*done, *where)) or 0
     changed = newest_of(or_((SyncRun.records_inserted + SyncRun.records_updated) > 0,
                             SyncRun.reconcile_report["removed"].as_integer() > 0,                      # records removed with an approval
-                            and_(SyncRun.status == STATUS_SUCCESS, _kind() == KIND_BACKFILL)))         # an added type now counts as read, even with no order
+                            and_(SyncRun.status == STATUS_SUCCESS, _kind().in_(ADDED_KINDS))))         # an added type now counts as read, even with no order
     good, bad = newest_of(SyncRun.status == STATUS_SUCCESS), newest_of(SyncRun.status != STATUS_SUCCESS)
     # the run with which the syncs began to fail, or to work (again): the cards say so
     turned = first_of(SyncRun.status != STATUS_SUCCESS, SyncRun.id > good) if bad > good else first_of(SyncRun.status == STATUS_SUCCESS, SyncRun.id > bad)

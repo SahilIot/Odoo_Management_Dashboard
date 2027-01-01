@@ -30,7 +30,7 @@ LOOKS = {CHECKING: ("Checking the sync status…", "neutral", "refresh"), FRESH:
          FAILED: ("Last sync failed", "overdue", "warning"), PARTIAL: ("Last sync was incomplete", "warning", "warning"),
          UNAVAILABLE: ("Sync status unavailable", "neutral", "info")}
 NOT_COMPLETE = "Not fully synchronised yet"
-LISTS = 8
+LISTS = 9
 MISSING_WHY = "Not read: {names}. The dashboard tries again by itself."
 NEW_DATA = "New data appears here as soon as it is stored."
 BEHIND_WHY = "The latest figures could not be read. The dashboard tries again by itself."

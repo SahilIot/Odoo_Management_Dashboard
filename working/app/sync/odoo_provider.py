@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from typing import Any, Protocol
 
-from app.sync.approved_fields import (BACKFILL_CHECK_FIELDS, BACKFILL_FILTERS, BACKFILL_RECORDS, FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, JSON_FIELDS, SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS,
+from app.sync.approved_fields import (BACKFILL_CHECK_FIELDS, BACKFILL_FILTERS, BACKFILL_RECORDS, CLOSED_STATES, FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, JOB_WORK_CODE, JOB_WORK_FILTERS, JOB_WORK_RECORDS, JSON_FIELDS, NEI_JOB_WORK_FILTERS, NEI_JOB_WORK_RECORDS, SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS,
                                       SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY as ID_AND_NAME_ONLY,
                                       RECONCILE_MODELS, START_FILTERS, SYNC_MODELS as ALLOWED_MODELS, TECHNICAL_FIELDS, restrict_json_value, restrict_relation_value)
 from app.sync.approved_fields import FIELD_NAME_LENGTH_LIMITS, MAX_DISPLAY_NAME_LENGTH
@@ -148,7 +148,21 @@ class OdooReadOnlyProvider:
 
     def fetch_backfill(self, model: str, fields: tuple[str, ...], *, after_id: int, limit: int) -> Page:
         """One page of the single operation type in ``BACKFILL_FILTERS``. Every record must name exactly that type and its company, or nothing is used."""
-        own = BACKFILL_FILTERS.get(model)
+        return self._fetch_type(model, fields, BACKFILL_FILTERS.get(model), BACKFILL_RECORDS.get(model), after_id, limit)
+
+    def fetch_job_work(self, model: str, fields: tuple[str, ...], *, after_id: int, limit: int) -> Page:
+        return self._fetch_open_job_work(model, fields, JOB_WORK_FILTERS.get(model), JOB_WORK_RECORDS.get(model), after_id, limit)
+
+    def fetch_nei_job_work(self, model: str, fields: tuple[str, ...], *, after_id: int, limit: int) -> Page:
+        return self._fetch_open_job_work(model, fields, NEI_JOB_WORK_FILTERS.get(model), NEI_JOB_WORK_RECORDS.get(model), after_id, limit)
+
+    def _fetch_open_job_work(self, model: str, fields: tuple[str, ...], own: list | None, expected_names: dict[str, str] | None, after_id: int, limit: int) -> Page:
+        page = self._fetch_type(model, fields, own, expected_names, after_id, limit)
+        if any(r.get("picking_type_code") != JOB_WORK_CODE or r.get("state") in CLOSED_STATES for r in page.records):
+            raise ProviderError("bad_response", "A record outside the requested part was returned.")
+        return page
+
+    def _fetch_type(self, model: str, fields: tuple[str, ...], own: list | None, expected_names: dict[str, str] | None, after_id: int, limit: int) -> Page:
         if own is None or not _plain_int(after_id, 0) or not _plain_int(limit, 1) or limit > MAX_PAGE_SIZE:
             raise _bad_request()
         enforce_approved_list(model, fields)
@@ -156,7 +170,7 @@ class OdooReadOnlyProvider:
         rows = self._call(model, "search_read", [domain], {"fields": list(dict.fromkeys([*fields, "id", *BACKFILL_CHECK_FIELDS[model]])), "limit": limit + 1, "order": ORDER_FULL})
         if not isinstance(rows, list) or any(not isinstance(r, dict) or not _plain_int(r.get("id"), after_id + 1) for r in rows):
             raise ProviderError("bad_response", "Unexpected record response.")
-        for name, expected in BACKFILL_RECORDS[model].items():
+        for name, expected in expected_names.items():
             if any(_name_of(r.get(name)) != expected for r in rows):
                 raise ProviderError("bad_response", f"A record with another or no '{name}' was returned.")
         found = [restrict_relations(model, {k: v for k, v in r.items() if k not in BACKFILL_CHECK_FIELDS[model]}) for r in rows[:limit]]
@@ -240,8 +254,8 @@ def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
     fields, limit, order = kwargs["fields"], kwargs["limit"], kwargs["order"]
     if not isinstance(fields, list) or not fields or len(set(fields)) != len(fields):
         raise _bad_request()
-    domain, own = args[0], BACKFILL_FILTERS.get(model) or START_FILTERS.get(model)
-    small = own is not None and isinstance(domain, list) and len(domain) == len(own) + 1 and domain[:-1] == own      # one operation type, or the part a model starts with, after an id
+    domain, parts = args[0], [own for own in (BACKFILL_FILTERS.get(model), JOB_WORK_FILTERS.get(model), NEI_JOB_WORK_FILTERS.get(model), START_FILTERS.get(model)) if own is not None]
+    small = isinstance(domain, list) and any(domain[:-1] == own for own in parts)      # one operation type, or the part a model starts with, after an id
     checks = BACKFILL_CHECK_FIELDS.get(model, {}) if small else {}
     if not all(name in fields for name in checks):
         raise _bad_request()

@@ -17,7 +17,7 @@ from app.models.sync import (MODE_FULL, MODE_INCREMENTAL, SOURCE_TEST, STATUS_FA
                              STATUS_RUNNING, STATUS_SUCCESS, OdooFieldCatalog, OdooRecord, SyncRun, SyncState)
 from app.sync import alert_coverage, alert_tracking, lease, ready_history, ready_tracking
 from app.sync import reconcile as reconciliation
-from app.sync.approved_fields import (BACKFILL_FILTERS, RECONCILE_MODELS, SCOPE_FILTERS, START_FILTERS, SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY,
+from app.sync.approved_fields import (BACKFILL_FILTERS, JOB_WORK_FILTERS, NEI_JOB_WORK_FILTERS, RECONCILE_MODELS, SCOPE_FILTERS, START_FILTERS, SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY,
                                       SYNC_MODELS as ALLOWED_MODELS)
 from app.sync.lease import LeaseLost
 from app.sync.reconcile import Approval
@@ -30,6 +30,10 @@ ODOO_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 KIND, KIND_OPEN_RECEIPTS = "kind", "open_receipts"      # label of an hourly recheck, kept in the run's report
 KIND_BACKFILL = "backfill"                             # label of the one-time read of one added operation type
 BACKFILL = "backfilled"                                # which added type a run has read completely: that read itself, or any full read after it
+KIND_JOB_WORK = "job_work"                             # label of the same kind of read for NEM Job Work Out, which takes only the open transfers
+JOB_WORK = "job_work_read"                             # like BACKFILL: every complete read that has covered that type says so
+KIND_NEI_JOB_WORK, NEI_JOB_WORK = "job_work_nei", "job_work_nei_read"      # both again, for NEI Job Work Out
+ADDED_KINDS = (KIND_BACKFILL, KIND_JOB_WORK, KIND_NEI_JOB_WORK)           # the reads of operation types that were added later
 MAX_BACKFILL_RECORDS = 5_000                           # far more than the type holds; a larger answer means the filter is not what was approved
 KIND_START = "start"                                   # label of the small first read of a model in START_FILTERS
 START = "started"                                      # which part and fields that read covered
@@ -50,6 +54,12 @@ def scope_of(model: str, fields: tuple[str, ...]) -> str:
 
 def backfill_of(model: str) -> str:
     return hashlib.sha256(json.dumps(BACKFILL_FILTERS[model]).encode()).hexdigest()[:16]
+
+def job_work_of(model: str) -> str:
+    return hashlib.sha256(json.dumps(JOB_WORK_FILTERS[model]).encode()).hexdigest()[:16]
+
+def nei_job_work_of(model: str) -> str:
+    return hashlib.sha256(json.dumps(NEI_JOB_WORK_FILTERS[model]).encode()).hexdigest()[:16]
 
 def start_of(model: str) -> str:
     return hashlib.sha256(json.dumps([START_FILTERS[model], list(APPROVED_FIELDS[model])]).encode()).hexdigest()[:16]
@@ -249,8 +259,18 @@ class SyncService:
 
     def backfill(self, model: str, *, due: Callable[[Session], bool] | None = None) -> SyncResult:
         """Reads the one added operation type from the beginning. It moves no saved time and counts as no other kind of sync."""
+        return self._read_type(model, KIND_BACKFILL, BACKFILL, backfill_of, "fetch_backfill", due)
+
+    def read_job_work(self, model: str, *, due: Callable[[Session], bool] | None = None) -> SyncResult:
+        return self._read_type(model, KIND_JOB_WORK, JOB_WORK, job_work_of, "fetch_job_work", due, with_history=True)
+
+    def read_nei_job_work(self, model: str, *, due: Callable[[Session], bool] | None = None) -> SyncResult:
+        return self._read_type(model, KIND_NEI_JOB_WORK, NEI_JOB_WORK, nei_job_work_of, "fetch_nei_job_work", due, with_history=True)
+
+    def _read_type(self, model: str, kind: str, marker: str, part_of: Callable[[str], str], fetch: str, due: Callable[[Session], bool] | None,
+                   with_history: bool = False) -> SyncResult:
         t0 = time.perf_counter()
-        label = {KIND: KIND_BACKFILL}
+        label = {KIND: kind}
         run_id = self._start_run(model, MODE_INCREMENTAL, due, label)
         safe_log.log_event("sync", 20, "sync_started", model=model, mode=MODE_INCREMENTAL, run_id=run_id)
         counts = {"pages_fetched": 0, "records_seen": 0, "records_inserted": 0, "records_updated": 0}
@@ -259,9 +279,12 @@ class SyncService:
             catalog = self._provider.discover_fields(model)
             validate_approved_fields(model, fields, catalog)
             validate_backfill_fields(model, catalog)
-            self._small_read(run_id, model, fields, self._provider.fetch_backfill, MAX_BACKFILL_RECORDS, counts)
-            self._close_run(run_id, model, MODE_INCREMENTAL, STATUS_SUCCESS, counts, None, None, label={**label, BACKFILL: backfill_of(model)})
-            return self._finished(run_id, model, MODE_INCREMENTAL, STATUS_SUCCESS, counts, None, t0)
+            self._small_read(run_id, model, fields, getattr(self._provider, fetch), MAX_BACKFILL_RECORDS, counts)
+            history = None
+            if with_history and self._history is not None:
+                history = ready_history.collect(self._sf, self._history, run_id, lambda: self._heartbeat(run_id), self._clock)
+            self._close_run(run_id, model, MODE_INCREMENTAL, STATUS_SUCCESS, counts, None, None, history, label={**label, marker: part_of(model)})
+            return self._finished(run_id, model, MODE_INCREMENTAL, STATUS_SUCCESS, counts, history, t0)
         except Exception as exc:
             return self._stopped(run_id, model, MODE_INCREMENTAL, counts, exc, t0)
 
@@ -341,6 +364,10 @@ class SyncService:
                 extra = {**self._label, **(label or {}), **({SCOPE: scope} if scope is not None and status == STATUS_SUCCESS else {})}
                 if SCOPE in extra and model in BACKFILL_FILTERS:                # a complete full read has read the added type as well
                     extra[BACKFILL] = backfill_of(model)
+                if SCOPE in extra and model in JOB_WORK_FILTERS:
+                    extra[JOB_WORK] = job_work_of(model)
+                if SCOPE in extra and model in NEI_JOB_WORK_FILTERS:
+                    extra[NEI_JOB_WORK] = nei_job_work_of(model)
                 if extra:
                     run.reconcile_report = {**(run.reconcile_report or {}), **extra}
                 # only after a COMPLETE successful pass: failed or partial runs never touch tracking. A pass updates only

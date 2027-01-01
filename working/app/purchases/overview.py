@@ -1,4 +1,4 @@
-# Dashboard overview - the figures of the eight lists, each record counted once.
+# Dashboard overview - the figures of the nine lists, each record counted once.
 # Which records are listed is decided only by the lists themselves; nothing here adds, removes or re-judges a record. Only ids are compared:
 # no name, supplier, product or link is read.
 from __future__ import annotations
@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Iterable, Mapping, Sequence
 from sqlalchemy.orm import Session
 from app.auth.scope import DepartmentScope
-from app.purchases import backorders, dropship, gr_aging, incoming_qc, material_returns, overdue_rfqs, stage_aging
+from app.purchases import backorders, dropship, gr_aging, incoming_qc, job_work, material_returns, overdue_rfqs, stage_aging
 from app.purchases.links import ALERT_MODEL, MODEL as ORDER_MODEL, RECEIPT_MODEL
 from app.purchases.list_cache import ReceiptList, ReceiptListCache
 from app.sync import alert_coverage, status
@@ -17,7 +17,7 @@ CRITICAL, OVERDUE = "critical", "overdue"
 # The lists in the order of the dashboard's cards, with the priority their card has always had: red is critical, amber is overdue.
 # A record in several lists is counted once, with the highest priority of its lists; between lists of the same priority the first one here counts it.
 PRIORITY = {"nem": CRITICAL, "backorder": OVERDUE, "ready": OVERDUE, "aging": CRITICAL, "gr": OVERDUE, "dropship": OVERDUE, "returns": OVERDUE,
-            "rfq": OVERDUE}
+            "rfq": OVERDUE, "jobwork": OVERDUE}
 MODEL_OF = {"aging": ALERT_MODEL, "rfq": ORDER_MODEL}      # every other list holds receipts; ids are only compared within one model
 RANK = {CRITICAL: 0, OVERDUE: 1}
 NOT_SYNCED, NOT_CONFIRMED, TRUNCATED = material_returns.NOT_SYNCED, material_returns.NOT_CONFIRMED, "truncated"       # why the count of a list may not be complete
@@ -50,6 +50,7 @@ class Details:                             # what a card says besides its count,
     returns_unreadable: int = 0
     rfq: overdue_rfqs.RfqTotals = overdue_rfqs.RfqTotals()
     rfq_undated: int = 0
+    job_work: job_work.Figures | None = None
 
 @dataclass(frozen=True)
 class Overview:
@@ -95,6 +96,7 @@ def read(session: Session, scope: DepartmentScope, now: datetime, cache: Receipt
     ready, unverified, ready_as_of = incoming_qc.listed_ids(session, scope, now)
     (aging, aging_as_of), companies = stage_aging.listed_ids(session, scope, now), alert_coverage.statuses(session)
     rfqs = overdue_rfqs.read(session, scope, now)
+    transfers, transfer_figures = job_work.pending(of("jobwork"), now), job_work.figures(of("jobwork"), now)
     critical, overdue, lists = combine({
         "nem": listed("nem", of("nem").receipts),
         "backorder": listed("backorder", backorders.pending(of("backorder"), now)),
@@ -104,10 +106,12 @@ def read(session: Session, scope: DepartmentScope, now: datetime, cache: Receipt
         "dropship": listed("dropship", late),
         "returns": listed("returns", returns, next((c for c in (NOT_SYNCED, NOT_CONFIRMED) if c in checks.values()), None)),
         "rfq": ListFound([r.id for r in rfqs.rfqs], rfqs.problem, rfqs.as_of),
+        "jobwork": listed("jobwork", transfers, job_work.problem_of(transfer_figures.checks)),
     })
     return Overview(critical, overdue, unverified, lists, Details(
         backorder_synced=getattr(of("backorder"), "synced", False), backorder_unavailable=len(backorders.undated(of("backorder"))), dropship_synced=getattr(of("dropship"), "synced", False),
         dropship_failed=dropship.last_sync_failed(session, scope), dropship_oldest_seconds=dropship.oldest_seconds(late, now), aging_sync=companies,
         return_totals=material_returns.company_totals(returns), return_checks=checks, returns_unreadable=material_returns.unreadable(of("returns")),
-        rfq=overdue_rfqs.totals(rfqs.rfqs, now), rfq_undated=rfqs.undated),
+        rfq=overdue_rfqs.totals(rfqs.rfqs, now), rfq_undated=rfqs.undated,
+        job_work=transfer_figures),
         confirmed_at, versions)

@@ -9,13 +9,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core import log as safe_log
 from app.models.sync import SOURCE_TEST, STATUS_FAILED, STATUS_RUNNING, STATUS_SUCCESS, OdooRecord, SyncRun, SyncState
 from app.sync import activity, lease, status
-from app.sync.approved_fields import BACKFILL_FILTERS, OPEN_RECEIPT_TYPES, RECONCILE_MODELS, START_FILTERS, SYNC_APPROVED_FIELDS
+from app.sync.approved_fields import BACKFILL_FILTERS, CLOSED_STATES, JOB_WORK_FILTERS, NEI_JOB_WORK_FILTERS, OPEN_RECEIPT_TYPES, RECONCILE_MODELS, START_FILTERS, SYNC_APPROVED_FIELDS
 from app.sync.autosync_settings import AutoSyncSettings
 from app.sync.lease import LeaseLost
 from app.sync.odoo_https import OdooHttpsHistoryReader, OdooHttpsReader, tls_context
 from app.sync.odoo_provider import OdooReadOnlyProvider, valid_odoo_datetime
 from app.sync.provider import ProviderError
-from app.sync.service import AUTOMATIC, KIND_BACKFILL, ORIGIN, SyncRefused, SyncResult, SyncService, scope_of
+from app.sync.service import AUTOMATIC, KIND_BACKFILL, KIND_JOB_WORK, KIND_NEI_JOB_WORK, ORIGIN, SyncRefused, SyncResult, SyncService, scope_of
 
 LEADER = "auto-sync"                       # the row in sync_leases that says which worker runs the automatic sync
 LEADER_TTL = timedelta(minutes=3)          # longer than one request may take; another worker takes over after this
@@ -25,8 +25,8 @@ ERROR_PAUSE_SECONDS = 60.0
 FULL_AFTER_ARRIVAL = timedelta(minutes=10) # users get fresh data first, then the long full reconciliation starts
 MAX_PAGES, MAX_RECORDS = 6000, 300_000
 PICKING = "stock.picking"
-CLOSED_STATES = ("done", "cancel")
 QUICK, RECHECK, FULL, BACKFILL, START = "changes", "open_receipts", "full", "backfill", "start"
+JOB_WORK, NEI_JOB_WORK = "job_work", "job_work_nei"
 
 @dataclass(frozen=True)
 class Job:
@@ -75,10 +75,14 @@ def _long_job(session: Session, settings: AutoSyncSettings, now: datetime, activ
     return None
 
 def _backfill_job(session: Session, now: datetime) -> Job | None:
-    for model in BACKFILL_FILTERS:                                         # a few requests, once; after a failure it waits like the hourly recheck
-        if not status.backfilled(session, model):
-            wait = status.retry_long_job_at(session, model, full=False, kind=KIND_BACKFILL)
-            return Job(BACKFILL, model) if wait is None or now >= wait else None
+    # A few requests for each added type, once; after a failure it waits like the hourly recheck, and only it.
+    added = [*((Job(BACKFILL, m), KIND_BACKFILL, status.backfilled) for m in BACKFILL_FILTERS), *((Job(JOB_WORK, m), KIND_JOB_WORK, status.job_work_read) for m in JOB_WORK_FILTERS),
+             *((Job(NEI_JOB_WORK, m), KIND_NEI_JOB_WORK, status.nei_job_work_read) for m in NEI_JOB_WORK_FILTERS)]
+    for job, kind, done in added:
+        if not done(session, job.model):
+            wait = status.retry_long_job_at(session, job.model, full=False, kind=kind)
+            if wait is None or now >= wait:
+                return job
     return None
 
 def _last_long_start(session: Session) -> datetime | None:
@@ -233,6 +237,10 @@ class AutoSync:
                 return service.recheck(job.model, ids, due=due)
             if job.kind == BACKFILL:
                 return service.backfill(job.model, due=due)
+            if job.kind == JOB_WORK:
+                return service.read_job_work(job.model, due=due)
+            if job.kind == NEI_JOB_WORK:
+                return service.read_nei_job_work(job.model, due=due)
             if job.kind == START:
                 return service.read_start(job.model, due=due)
             return service.sync_model(job.model, force_full=job.kind == FULL, reconcile=job.kind == FULL, due=due)

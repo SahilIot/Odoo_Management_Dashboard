@@ -6,12 +6,11 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 from app.models.sync import SOURCE_TEST, OdooRecord
 from app.models.tracking import ORIGIN_BASELINE, ORIGIN_TRANSITION, READY_STATE, WAITING_STATES, PickingReadyTracking
-from app.sync.approved_fields import PO_RECEIPT_TYPES, TRACKED_OPERATION_COMPANIES
+from app.sync.approved_fields import CLOSED_STATES, JOB_WORK_CODE, JOB_WORK_COMPANIES, PO_RECEIPT_TYPES, TRACKED_OPERATION_COMPANIES
 
 PICKING = "stock.picking"
 BATCH = 1000
 MAX_STATE = 16
-CLOSED_STATES = ("done", "cancel")
 
 def _type_name(picking_type) -> str | None:
     if not (isinstance(picking_type, (list, tuple)) and len(picking_type) == 2 and isinstance(picking_type[1], str)):
@@ -25,8 +24,18 @@ def is_ordinary_po_receipt(data: dict) -> bool:
     # A PO receipt whose "Back Order of" is empty. The sync stores an empty link as null and refuses unreadable ones; anything else is not taken for empty.
     return data.get("picking_type_code") == "incoming" and data.get("backorder_id") in (None, False) and _type_name(data.get("picking_type_id")) in PO_RECEIPT_TYPES
 
+def job_work_company(data: dict) -> str | None:
+    # Only the full name counts, with its warehouse: each company has a type of its own, so the name says the company as well.
+    pair = data.get("picking_type_id")
+    if data.get("picking_type_code") != JOB_WORK_CODE or not isinstance(pair, (list, tuple)) or len(pair) != 2 or not isinstance(pair[1], str):
+        return None
+    return JOB_WORK_COMPANIES.get(pair[1])
+
+def is_ordinary_job_work(data: dict) -> bool:            # with "Back Order of" filled its time counts from the creation, so no history is needed
+    return data.get("backorder_id") in (None, False) and job_work_company(data) is not None
+
 def is_tracked(data) -> bool:
-    return isinstance(data, dict) and (is_tracked_type(data.get("picking_type_id")) or is_ordinary_po_receipt(data))
+    return isinstance(data, dict) and (is_tracked_type(data.get("picking_type_id")) or is_ordinary_po_receipt(data) or is_ordinary_job_work(data))
 
 def _insert(session: Session):
     dialect = session.get_bind().dialect.name
@@ -67,8 +76,8 @@ def observe(session: Session, observed_at: datetime, run_id: int | None = None) 
             row = rows.get(pid)
             ready = state == READY_STATE
             if row is None:
-                if state in CLOSED_STATES and _type_name([pid, type_name]) in PO_RECEIPT_TYPES:
-                    continue                                      # a finished PO receipt is never listed: no row for the thousands of old ones
+                if state in CLOSED_STATES and (_type_name([pid, type_name]) in PO_RECEIPT_TYPES or type_name in JOB_WORK_COMPANIES):
+                    continue                                      # a finished PO receipt or job work transfer is never listed: no row for the thousands of old ones
                 new.append({"source_environment": SOURCE_TEST, "picking_id": pid, "operation_type": type_name, "last_state": state,
                             "ready_since": now if ready else None, "ready_origin": ORIGIN_BASELINE if ready else None,
                             "first_observed_at": now, "last_observed_at": now,

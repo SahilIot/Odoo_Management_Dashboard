@@ -39,9 +39,16 @@ NEI_MATERIAL_RETURN_TYPE, NEM_MATERIAL_RETURN_TYPE = "Material Return to Store N
 NEM_COMPANY = "NEW ERA MACHINES PVT. LTD."
 NEM_MATERIAL_RETURN_NAME = f"NEW ERA MACHINES PRIVATE LIMITED: {NEM_MATERIAL_RETURN_TYPE}"      # the full name, as Odoo shows it on a transfer
 MATERIAL_RETURN_COMPANIES = {f"NEW ERA INDUSTRIES: {NEI_MATERIAL_RETURN_TYPE}": "NEI", NEM_MATERIAL_RETURN_NAME: "NEM"}
+# Job Work Out: a delivery to a subcontractor, so its type code is "outgoing". Each company has a type of its own, with its own name.
+NEM_JOB_WORK_TYPE, NEI_JOB_WORK_TYPE, JOB_WORK_CODE = "NEM- Job Work Out", "NEI- Job Work Out", "outgoing"
+NEM_JOB_WORK_NAME = f"NEW ERA MACHINES PRIVATE LIMITED: {NEM_JOB_WORK_TYPE}"
+NEI_JOB_WORK_NAME = f"NEW ERA INDUSTRIES: {NEI_JOB_WORK_TYPE}"
+JOB_WORK_COMPANIES = {NEM_JOB_WORK_NAME: "NEM", NEI_JOB_WORK_NAME: "NEI"}
+NEI_COMPANY = "NEW ERA INDUSTRIES"
+CLOSED_STATES = ("done", "cancel")
 # Open receipts of exactly these types are shown on the dashboard, so exactly these are re-read by the hourly recheck.
 OPEN_RECEIPT_TYPES: tuple[str, ...] = (*PO_RECEIPT_TYPES, *TRACKED_OPERATION_COMPANIES, *GR_OPERATION_COMPANIES, NEI_DROPSHIP_TYPE,
-                                      NEI_MATERIAL_RETURN_TYPE, NEM_MATERIAL_RETURN_TYPE)
+                                      NEI_MATERIAL_RETURN_TYPE, NEM_MATERIAL_RETURN_TYPE, NEM_JOB_WORK_TYPE, NEI_JOB_WORK_TYPE)
 # The receipts that are read completely every day. A full read is repeated early only when THIS filter changes (see ``scope_of``).
 RECEIPT_BASE_FILTER: list = ["|", "|", "|", "|", "|", ["picking_type_code", "=", "incoming"], ["picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
                              ["picking_type_id.name", "=", NEI_OPERATION_TYPE],
@@ -53,8 +60,22 @@ BACKFILL_FILTERS: dict[str, list] = {
 # What every record of that read must say about itself. The company is asked for only to compare it here; it is not stored.
 BACKFILL_RECORDS: dict[str, dict[str, str]] = {"stock.picking": {"picking_type_id": NEM_MATERIAL_RETURN_NAME, "company_id": NEM_COMPANY}}
 BACKFILL_CHECK_FIELDS: dict[str, dict[str, str]] = {"stock.picking": {"company_id": "res.company"}}
+# Job Work Out was added later too. Each company has a small first read of its own, which takes only the transfers that are still open; the finished
+# ones are never read. The two reads know nothing of each other: when one fails, the other is not affected.
+JOB_WORK_TYPE_FILTER: list = [["picking_type_id.name", "=", NEM_JOB_WORK_TYPE], ["company_id.name", "=", NEM_COMPANY], ["picking_type_code", "=", JOB_WORK_CODE]]
+NEI_JOB_WORK_TYPE_FILTER: list = [["picking_type_id.name", "=", NEI_JOB_WORK_TYPE], ["company_id.name", "=", NEI_COMPANY], ["picking_type_code", "=", JOB_WORK_CODE]]
+NOT_CLOSED: list = [["state", "!=", state] for state in CLOSED_STATES]
+JOB_WORK_FILTERS: dict[str, list] = {"stock.picking": [*JOB_WORK_TYPE_FILTER, *NOT_CLOSED]}
+NEI_JOB_WORK_FILTERS: dict[str, list] = {"stock.picking": [*NEI_JOB_WORK_TYPE_FILTER, *NOT_CLOSED]}
+JOB_WORK_RECORDS: dict[str, dict[str, str]] = {"stock.picking": {"picking_type_id": NEM_JOB_WORK_NAME, "company_id": NEM_COMPANY}}
+NEI_JOB_WORK_RECORDS: dict[str, dict[str, str]] = {"stock.picking": {"picking_type_id": NEI_JOB_WORK_NAME, "company_id": NEI_COMPANY}}
+# From then on every change of an open transfer is read, also the one that finishes it. What was finished before this moment (UTC) stays unread,
+# in the daily full read as well.
+JOB_WORK_SINCE = "2026-12-31 00:00:00"
 RECEIPT_DOMAIN_FILTERS: dict[str, list] = {
-    "stock.picking": ["|", *RECEIPT_BASE_FILTER, "&", *BACKFILL_FILTERS["stock.picking"]],
+    "stock.picking": ["|", "|", "|", *RECEIPT_BASE_FILTER, "&", *BACKFILL_FILTERS["stock.picking"],
+                      "&", "&", "&", *JOB_WORK_TYPE_FILTER, "|", "&", *NOT_CLOSED, ["write_date", ">=", JOB_WORK_SINCE],
+                      "&", "&", "&", *NEI_JOB_WORK_TYPE_FILTER, "|", "&", *NOT_CLOSED, ["write_date", ">=", JOB_WORK_SINCE]],
     "stock.move": ["|", "|", "|", ["picking_id.picking_type_code", "=", "incoming"],
                    ["picking_id.picking_type_id.name", "=", TRACKED_OPERATION_TYPE],
                    ["picking_id.picking_type_id.name", "=", NEI_OPERATION_TYPE],
@@ -69,7 +90,7 @@ QUALITY_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {
 QUALITY_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {"quality.alert": {"stage_id": "quality.alert.stage", "picking_id": "stock.picking", "product_id": "product.product",
                       "team_id": "quality.alert.team", "company_id": "res.company"},}
 QUALITY_COMPANY = "NEW ERA MACHINES PVT. LTD."
-NEI_QUALITY_COMPANY = "NEW ERA INDUSTRIES"
+NEI_QUALITY_COMPANY = NEI_COMPANY
 # The exact company names on quality alerts, and the label shown for each.
 QUALITY_COMPANIES = {QUALITY_COMPANY: "NEM", NEI_QUALITY_COMPANY: "NEI"}
 QUALITY_TEAM = "Incoming Quality Alerts"

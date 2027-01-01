@@ -24,6 +24,7 @@ from desktop.ui.formatting import long_date, parse_utc, stamp_ist
 from desktop.ui.freshness import FreshnessBar, limits, utc_now
 from desktop.ui.gr_entries_section import GrEntriesSection
 from desktop.ui.incoming_qc_section import IncomingQcSection
+from desktop.ui.job_work_section import JobWorkSection
 from desktop.ui.kpi_strip import KpiStrip
 from desktop.ui.material_returns_section import MaterialReturnsSection
 from desktop.ui.nem_delays_section import NemDelaysSection
@@ -54,6 +55,9 @@ RETURNS_CAPTION = "Created more than 24 hours ago"
 RFQ_TITLE = "Overdue RFQs"
 RFQ_CAPTION = "RFQ or RFQ Sent for 72 hours or more"
 RFQ_FIRST_READ = "Waiting for the first purchase order sync"
+JOB_WORK_TITLE = "JW Out"
+JOB_WORK_CAPTION = "Ready for 72 hours or more"
+JOB_WORK_FIRST_READ = "Waiting for the first job work sync"
 RETURNS_NOT_CONFIRMED = "Check type"
 VIEW_DETAILS = "View Details →"
 BACK_TEXT = "← Back to Dashboard"
@@ -228,10 +232,10 @@ class CardsDashboardPage(QWidget, Themed):
         self._keys: set[str] = set()                     # what the current round was started for
         self._beat = self._round_beat = 0                # sync answers so far; how many there were when the round started
         self._complete = False                           # everything on the cards comes from one complete reading
-        self._from_lists = False                         # ... that asked the eight lists one by one, because the overview could not be read
+        self._from_lists = False                         # ... that asked the nine lists one by one, because the overview could not be read
         self._read_versions: tuple | None = None         # of the stored data at that reading (None: not known)
         self._good_until: str | None = None              # that reading is known to hold up to this moment
-        self._whole = False                              # the running round asks all eight lists
+        self._whole = False                              # the running round asks all nine lists
         self._read_lists: dict[str, str | None] = {}     # the lists that answered in the latest round of that kind, with their times
         self._status_at_start: SyncStatus | None = None  # the sync status when the running round began
         self._closed = False                             # the window is going away; late answers no longer matter
@@ -323,8 +327,9 @@ class CardsDashboardPage(QWidget, Themed):
         self.dropship_card = DashboardCard(tokens, "dropship", DROPSHIP_TITLE, "purchase", "amber", DROPSHIP_CAPTION, ("warning", "Past 24 h"))
         self.returns_card = DashboardCard(tokens, "returns", RETURNS_TITLE, "inventory", "emerald", RETURNS_CAPTION, ("warning", "Past 24 h"))
         self.rfq_card = DashboardCard(tokens, "rfq", RFQ_TITLE, "calendar", "coral", RFQ_CAPTION, ("warning", "Overdue"))
+        self.job_work_card = DashboardCard(tokens, "jobwork", JOB_WORK_TITLE, "external", "amber", JOB_WORK_CAPTION, ("warning", "Past 72 h"))
         self.cards = (self.nem_card, self.backorder_card, self.ready_card, self.aging_card, self.gr_card, self.dropship_card, self.returns_card,
-                      self.rfq_card)
+                      self.rfq_card, self.job_work_card)
         self.status = self._plain("", "cards_status", True)
         self.status.hide()
         self.kpis = KpiStrip(tokens, {card.key: card.title_label.text() for card in self.cards})
@@ -378,8 +383,9 @@ class CardsDashboardPage(QWidget, Themed):
         self.dropship_detail = DetailPage(tokens, DROPSHIP_TITLE, DropshipSection(tokens, api, runner), icon="purchase", accent="amber")
         self.returns_detail = DetailPage(tokens, RETURNS_TITLE, MaterialReturnsSection(tokens, api, runner), icon="inventory", accent="emerald")
         self.rfq_detail = DetailPage(tokens, RFQ_TITLE, OverdueRfqsSection(tokens, api, runner), icon="calendar", accent="coral")
+        self.job_work_detail = DetailPage(tokens, JOB_WORK_TITLE, JobWorkSection(tokens, api, runner), icon="external", accent="amber")
         self.details = {"nem": self.nem_detail, "backorder": self.backorder_detail, "ready": self.ready_detail, "aging": self.aging_detail, "gr": self.gr_detail,
-                        "dropship": self.dropship_detail, "returns": self.returns_detail, "rfq": self.rfq_detail}
+                        "dropship": self.dropship_detail, "returns": self.returns_detail, "rfq": self.rfq_detail, "jobwork": self.job_work_detail}
         for page in self.details.values():
             self.detail_stack.addWidget(page)
             page.session_expired.connect(self.session_expired)
@@ -397,6 +403,12 @@ class CardsDashboardPage(QWidget, Themed):
             self.grid.addWidget(card, i // columns, i % columns)
         for c in range(COLUMNS_FROM[0][1]):
             self.grid.setColumnStretch(c, 1 if c < columns else 0)
+        # Nine cards take three rows with four columns and with three: the height stays the same, so Qt would keep the old places.
+        QTimer.singleShot(0, self.grid, self._settle_cards)
+
+    def _settle_cards(self) -> None:
+        self.grid.invalidate()
+        self.grid.activate()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -542,7 +554,7 @@ class CardsDashboardPage(QWidget, Themed):
         self._waiting += len(cards)
         if self._whole:
             self._read_lists = {}
-        if isinstance(exc, (ConnectionFailed, PermissionDenied)):        # eight more requests would get the same answer
+        if isinstance(exc, (ConnectionFailed, PermissionDenied)):        # nine more requests would get the same answer
             for card in cards:
                 self._failed(generation, card, exc)
         else:
@@ -552,7 +564,7 @@ class CardsDashboardPage(QWidget, Themed):
     def _ask_lists(self, generation: int, cards: list[DashboardCard]) -> None:
         fetch = {"nem": self._api.list_nem_delays, "backorder": self._api.list_backorders, "ready": self._api.list_incoming_qc_ready, "aging": self._api.list_incoming_qc_aging,
                  "gr": self._api.list_gr_pending, "dropship": self._api.list_dropship_delayed, "returns": self._api.list_material_returns,
-                 "rfq": self._api.list_overdue_rfqs}
+                 "rfq": self._api.list_overdue_rfqs, "jobwork": self._api.list_job_work}
         for card in cards:
             self._runner.submit(lambda ask=fetch[card.key]: ask(page=1, page_size=1), lambda data, card=card: self._counted(generation, card, data),
                                 lambda exc, card=card: self._failed(generation, card, exc))
@@ -588,6 +600,8 @@ class CardsDashboardPage(QWidget, Themed):
             self._count_returns(data)
         elif card is self.rfq_card:
             self._count_rfqs(data)
+        elif card is self.job_work_card:
+            self._count_job_work(data)
         elif card is self.backorder_card:
             undated = data.unavailable_total
             card.set_count(data.total, f"48 h or more · {undated:,} date unavailable" if undated else BACKORDER_CAPTION)
@@ -597,7 +611,8 @@ class CardsDashboardPage(QWidget, Themed):
             card.set_count(data.total, None)
         card.fit_figures()
         self._as_of[card.key] = data.as_of
-        partial = (card is self.returns_card and data.problem is not None) or (card is self.rfq_card and not data.synced)         # a bare number in the sidebar would look final
+        partial = ((card is self.returns_card and data.problem is not None) or (card is self.rfq_card and not data.synced)
+                   or (card is self.job_work_card and data.figures.problem is not None))         # a bare number in the sidebar would look final
         self.count_changed.emit(card.key, None if partial else card.count)
 
     def _count_dropship(self, data) -> None:
@@ -638,6 +653,21 @@ class CardsDashboardPage(QWidget, Themed):
         elif f.undated and not data.total:
             card.chip.hide()                                     # an RFQ that cannot be judged is not the same as "all clear"
 
+    def _count_job_work(self, data) -> None:
+        card, f = self.job_work_card, data.figures
+        if f.nem_check == f.nei_check == RETURNS_NOT_SYNCED and not data.total and not f.unavailable:
+            card.set_never_read(JOB_WORK_FIRST_READ)
+            return
+        of = lambda total, check: (f"{total:,}" if check == RETURNS_OK else f"{total:,} so far" if total else "not synced yet" if check == RETURNS_NOT_SYNCED else "check type")
+        oldest = f" · oldest {f.oldest_seconds // 86_400:,} d" if f.oldest_seconds is not None else ""
+        card.set_count(data.total if f.problem is None else data.total or None,
+                       f"NEM {of(f.nem, f.nem_check)} · NEI {of(f.nei, f.nei_check)}{oldest}\n" + (f"72 h or more · {f.unavailable:,} date unavailable" if f.unavailable else JOB_WORK_CAPTION))
+        if f.problem is not None:                                # a count that may not be complete must not look final or "all clear"
+            card.chip.setVisible(True)
+            card.chip.set_state("info", LINKS_NOT_SYNCED if f.problem == RETURNS_NOT_SYNCED else RETURNS_NOT_CONFIRMED)
+        elif f.unavailable and not data.total:
+            card.chip.hide()                                     # transfers without a date are not "all clear"
+
     def _count_aging(self, data) -> None:
         card, (state, names, failed) = self.aging_card, sync_state(data.sync)
         nothing_read = not data.total and state == NOT_SYNCED and all(s.synced == NEVER_SYNCED for s in data.sync)
@@ -668,7 +698,7 @@ class CardsDashboardPage(QWidget, Themed):
             return
         self._broken.add(card.key)
         self._as_of.pop(card.key, None)
-        card.set_count(None, {"returns": RETURNS_CAPTION, "rfq": RFQ_CAPTION}.get(card.key))      # no other counts next to a dash
+        card.set_count(None, {"returns": RETURNS_CAPTION, "rfq": RFQ_CAPTION, "jobwork": JOB_WORK_CAPTION}.get(card.key))      # no other counts next to a dash
         self.count_changed.emit(card.key, None)
         self.status.setText("Error: " + (exc.message if isinstance(exc, ApiError) else "Something went wrong.")
                             + " The affected card shows a dash. Use Refresh to try again; the dashboard also tries again by itself.")
@@ -677,7 +707,7 @@ class CardsDashboardPage(QWidget, Themed):
 
     def _answered(self) -> None:
         self._waiting -= 1
-        if self._waiting <= 0 and self._whole and not self._unread():        # all eight lists answered in this one round: that is a complete reading as well
+        if self._waiting <= 0 and self._whole and not self._unread():        # all nine lists answered in this one round: that is a complete reading as well
             self._complete, self._from_lists, self._good_until = True, True, min(self._read_lists.values())
             self._read_versions = self._status_at_start.versions if self._status_at_start is not None else None
         if self._waiting <= 0 and not self._broken and not self._missed:

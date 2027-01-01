@@ -1,4 +1,4 @@
-# Dashboard overview: the key figures and everything the eight cards show, in one answer. Read-only, from the synchronised data only.
+# Dashboard overview: the key figures and everything the nine cards show, in one answer. Read-only, from the synchronised data only.
 from __future__ import annotations
 from datetime import datetime
 from typing import Literal
@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.api.common import NO_STORE
 from app.api.deps import get_now, get_session
+from app.api.job_work import JobWorkFigures, figures_of as job_work_figures_of
 from app.api.purchase_access import require_purchase_access
 from app.api.purchase_rfqs import RfqFigures, figures_of
 from app.auth.service import Principal
@@ -18,7 +19,7 @@ router = APIRouter(tags=["dashboard-overview"])
 Check = Literal["ok", "not_synced", "not_confirmed"]
 
 class OverviewList(BaseModel):
-    key: Literal["nem", "backorder", "ready", "aging", "gr", "dropship", "returns", "rfq"]
+    key: Literal["nem", "backorder", "ready", "aging", "gr", "dropship", "returns", "rfq", "jobwork"]
     severity: Literal["critical", "overdue"]
     total: int                                 # as in the list itself
     counted: int                               # records it adds to the overview's total; the others are counted by another list
@@ -54,6 +55,7 @@ class OverviewOut(BaseModel):
     aging_sync: list[AlertSync]
     returns: ReturnsCard
     rfq: RfqFigures
+    job_work: JobWorkFigures
     confirmed_at: str | None                   # the oldest of the last successful syncs; null until every model was read completely once
     versions: dict[str, int]                   # as in the sync status: it tells whether newer data has been stored since
 
@@ -71,4 +73,5 @@ def dashboard_overview(response: Response, principal: Principal = Depends(requir
         returns=ReturnsCard(nei_total=d.return_totals["NEI"], nem_total=d.return_totals["NEM"], unreadable=d.returns_unreadable,
                             nei_check=d.return_checks["NEI"], nem_check=d.return_checks["NEM"]),
         rfq=figures_of(d.rfq, d.rfq_undated),
+        job_work=job_work_figures_of(d.job_work),
         confirmed_at=_iso(found.confirmed_at), versions=found.versions)

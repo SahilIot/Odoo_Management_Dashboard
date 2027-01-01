@@ -1,4 +1,4 @@
-# The open transfers of all five receipt lists in one short read, for the dashboard overview.
+# The open transfers of all six transfer lists in one short read, for the dashboard overview.
 # It reads only the fields that decide whether a transfer is listed. Which list a transfer belongs to is decided by each list's own rules.
 from __future__ import annotations
 from dataclasses import dataclass, field
@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session
 from app.auth.roles import Department
 from app.auth.scope import DepartmentScope, scoped_receipt_records
 from app.models.sync import OdooRecord
-from app.purchases import backorders, dropship, gr_aging, material_returns, nem_delays
+from app.purchases import backorders, dropship, gr_aging, job_work, material_returns, nem_delays
 from app.purchases.list_cache import ReceiptList, ReceiptListCache, app_cache
 from app.sync import receipt_cache
 
-LISTS = {"nem": nem_delays, "backorder": backorders, "gr": gr_aging, "dropship": dropship, "returns": material_returns}
+LISTS = {"nem": nem_delays, "backorder": backorders, "gr": gr_aging, "dropship": dropship, "returns": material_returns, "jobwork": job_work}
 FIELDS = ("state", "delayed_count", "picking_type_id", "picking_type_code", "create_date", "scheduled_date", "backorder_id")
 
 @dataclass(frozen=True)
