@@ -58,3 +58,31 @@ class AlertStageTracking(Base):
         CheckConstraint("stage_seconds >= 0", name="stage_seconds_not_negative"),
         Index("ix_alert_stage_tracking_entry", "source_environment", "stage_entry_at"),
     )
+
+ENTRY_CREATED, ENTRY_STAGE_CHANGE, ENTRY_HISTORY, ENTRY_UNAVAILABLE = "created", "stage_change", "source_history", "unavailable"
+
+# When each pending project task entered its current stage. One row per task; it can always be worked out again from Odoo.
+class TaskStageTracking(Base):
+    __tablename__ = "task_stage_tracking"
+    source_environment: Mapped[str] = mapped_column(String(16), primary_key=True)
+    task_id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=False)
+    stage_id: Mapped[int] = mapped_column(BigIntPK, nullable=False)
+    stage_entry_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    entry_origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    unavailable_reason: Mapped[str | None] = mapped_column(String(24))
+    earlier_seconds: Mapped[int | None] = mapped_column(BigIntPK)         # time spent in all other stages: unchanged as long as the task has not left this one
+    last_stage_update_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    history_message_id: Mapped[int | None] = mapped_column(BigIntPK)
+    history_checked_message_id: Mapped[int | None] = mapped_column(BigIntPK)
+    first_observed_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
+    last_observed_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
+    __table_args__ = (
+        CheckConstraint("source_environment IN ('TEST')", name="source_is_test"),
+        CheckConstraint("entry_origin IN ('created','stage_change','source_history','unavailable')", name="entry_origin_valid"),
+        CheckConstraint("(stage_entry_at IS NULL) = (entry_origin = 'unavailable')", name="entry_matches_origin"),
+        CheckConstraint("(unavailable_reason IS NOT NULL) = (entry_origin = 'unavailable')", name="reason_matches_origin"),
+        CheckConstraint("unavailable_reason IS NULL OR unavailable_reason IN ('not_checked','not_readable','inconsistent','missing_data')", name="reason_valid"),
+        CheckConstraint("(history_message_id IS NOT NULL) = (entry_origin = 'source_history')", name="message_matches_origin"),
+        CheckConstraint("earlier_seconds IS NULL OR earlier_seconds >= 0", name="earlier_seconds_valid"),
+        Index("ix_task_stage_tracking_entry", "source_environment", "stage_entry_at"),
+    )

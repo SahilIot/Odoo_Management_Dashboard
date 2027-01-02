@@ -95,19 +95,38 @@ NEI_QUALITY_COMPANY = NEI_COMPANY
 QUALITY_COMPANIES = {QUALITY_COMPANY: "NEM", NEI_QUALITY_COMPANY: "NEI"}
 QUALITY_TEAM = "Incoming Quality Alerts"
 QUALITY_DOMAIN_FILTERS: dict[str, list] = {"quality.alert": ["|", ["company_id.name", "=", QUALITY_COMPANY], ["company_id.name", "=", NEI_QUALITY_COMPANY], ["team_id.name", "=", QUALITY_TEAM]],}
-JSON_FIELDS: frozenset[tuple[str, str]] = frozenset({("quality.alert", "duration_tracking")})
+JSON_FIELDS: frozenset[tuple[str, str]] = frozenset({("quality.alert", "duration_tracking"), ("project.task", "duration_tracking")})
 MAX_JSON_ENTRIES = 64
 MAX_JSON_SECONDS = 10 * 365 * 86_400
 # Models whose stale records may be reconciled (stage definitions never are: a lost one would unhide Solved alerts).
 RECONCILE_MODELS: tuple[str, ...] = ("stock.picking", "stock.move", "quality.alert")
-SYNC_MODELS: tuple[str, ...] = ALLOWED_MODELS + RECEIPT_MODELS + ("quality.alert.stage",)
-SYNC_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {**APPROVED_FIELDS, **RECEIPT_APPROVED_FIELDS, **QUALITY_APPROVED_FIELDS}
-SYNC_DOMAIN_FILTERS: dict[str, list] = {**RECEIPT_DOMAIN_FILTERS, **QUALITY_DOMAIN_FILTERS}
+# Project Stage Aging. Projects and shared stages are small lists and are read completely; of the tasks only the pending ones are, and after that only changes.
+# Archived projects and tasks are asked for too, so that one that is archived leaves the dashboard. Personal to-dos have no project and are never read.
+PROJECT, TASK_STAGE, TASK = "project.project", "project.task.type", "project.task"
+PROJECT_MODELS: tuple[str, ...] = (PROJECT, TASK_STAGE, TASK)
+PENDING_TASK_STATES: tuple[str, ...] = ("01_in_progress", "02_changes_requested", "03_approved", "04_waiting_normal")      # all but Done and Canceled
+PROJECT_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {
+    PROJECT: ("id", "name", "company_id", "stage_id", "active", "is_internal_project", "write_date"),
+    TASK_STAGE: ("id", "name", "sequence", "write_date"),
+    TASK: ("id", "name", "project_id", "stage_id", "state", "parent_id", "active", "portal_user_names", "create_date", "date_last_stage_update",
+           "duration_tracking", "write_date"),      # portal_user_names: the names in "Assigned To", without access to the user records
+}
+PROJECT_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {PROJECT: {"company_id": "res.company", "stage_id": "project.project.stage"},
+                                                       TASK: {"project_id": PROJECT, "stage_id": TASK_STAGE, "parent_id": TASK}}
+# Odoo keeps the names of projects and stages once per language. Without a language it gives the base names, which nobody sees any more since the projects were
+# renamed in the only active language of the company. So these three models, and no other, are read in that language.
+NAME_CONTEXT: dict[str, dict] = {m: {"lang": "en_IN"} for m in PROJECT_MODELS}
+PROJECT_DOMAIN_FILTERS: dict[str, list] = {PROJECT: [["active", "in", [True, False]]], TASK_STAGE: [["user_id", "=", False]],
+                                           TASK: [["project_id", "!=", False], ["active", "in", [True, False]]]}
+PENDING_TASKS: list = [["project_id", "!=", False], ["state", "in", list(PENDING_TASK_STATES)]]
+SYNC_MODELS: tuple[str, ...] = ALLOWED_MODELS + RECEIPT_MODELS + ("quality.alert.stage", PROJECT, TASK_STAGE)
+SYNC_APPROVED_FIELDS: dict[str, tuple[str, ...]] = {**APPROVED_FIELDS, **RECEIPT_APPROVED_FIELDS, **QUALITY_APPROVED_FIELDS, **PROJECT_APPROVED_FIELDS}
+SYNC_DOMAIN_FILTERS: dict[str, list] = {**RECEIPT_DOMAIN_FILTERS, **QUALITY_DOMAIN_FILTERS, **PROJECT_DOMAIN_FILTERS}
 SCOPE_FILTERS: dict[str, list] = {**SYNC_DOMAIN_FILTERS, "stock.picking": RECEIPT_BASE_FILTER}
 ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {"purchase.order": {"partner_id": "res.partner", "user_id": "res.users", "currency_id": "res.currency", "company_id": "res.company"},}
-SYNC_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {**ID_AND_NAME_ONLY, **RECEIPT_ID_AND_NAME_ONLY, **QUALITY_ID_AND_NAME_ONLY}
+SYNC_ID_AND_NAME_ONLY: dict[str, dict[str, str]] = {**ID_AND_NAME_ONLY, **RECEIPT_ID_AND_NAME_ONLY, **QUALITY_ID_AND_NAME_ONLY, **PROJECT_ID_AND_NAME_ONLY}
 MAX_DISPLAY_NAME_LENGTH = 512
-FIELD_NAME_LENGTH_LIMITS: dict[tuple[str, str], int] = {("stock.picking", "purchase_id"): 2048, ("stock.move", "purchase_line_id"): 2048,("stock.move", "product_id"): 2048}
+FIELD_NAME_LENGTH_LIMITS: dict[tuple[str, str], int] = {("stock.picking", "purchase_id"): 2048, ("stock.move", "purchase_line_id"): 2048,("stock.move", "product_id"): 2048, ("project.task", "parent_id"): 2048}
 FORBIDDEN_RELATIONS: frozenset[str] = frozenset({"mail.message", "mail.followers", "mail.activity", "mail.thread", "ir.attachment", "hr.employee",})
 FORBIDDEN_FIELD_TYPES: frozenset[str] = frozenset({"binary", "html"})
 TECHNICAL_FIELDS: tuple[str, ...] = ("id", "write_date")

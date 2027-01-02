@@ -29,6 +29,8 @@ from desktop.ui.kpi_strip import KpiStrip
 from desktop.ui.material_returns_section import MaterialReturnsSection
 from desktop.ui.nem_delays_section import NemDelaysSection
 from desktop.ui.overdue_rfqs_section import OverdueRfqsSection
+from desktop.ui.project_feed import ProjectFeed
+from desktop.ui.projects_page import TITLE as PROJECTS_TITLE, plural
 from desktop.ui.table_section import ANY, duration_text
 from desktop.ui.responsive import CONTENT_MAX_WIDTH, PAGE_PADDING
 from desktop.ui.stage_aging_section import NOT_RECORDED, NOT_SYNCED, SYNC_FAILED, StageAgingSection, sync_state
@@ -59,6 +61,7 @@ JOB_WORK_TITLE = "JW Out"
 JOB_WORK_CAPTION = "Ready for 72 hours or more"
 JOB_WORK_FIRST_READ = "Waiting for the first job work sync"
 RETURNS_NOT_CONFIRMED = "Check type"
+PROJECTS_CAPTION = "Pending tasks by stage"
 VIEW_DETAILS = "View Details →"
 BACK_TEXT = "← Back to Dashboard"
 UNAVAILABLE = "—"
@@ -219,12 +222,13 @@ class CardsDashboardPage(QWidget, Themed):
     view_changed = Signal(str)                           # "home" or a card key
     count_changed = Signal(str, object)                  # card key, count or None
     sync_requested = Signal()                            # a Refresh button was pressed
+    projects_requested = Signal()                        # the card of Project Stage Aging, which has a page of its own
 
     def __init__(self, tokens: Tokens, api: ApiClient | None = None, runner: TaskRunner | None = None, parent: QWidget | None = None,
-                 *, username: str = ""):
+                 *, username: str = "", projects: ProjectFeed | None = None):
         super().__init__(parent)
         self._init_theme(tokens)
-        self._api, self._runner = api, runner
+        self._api, self._runner, self._projects = api, runner, projects
         self.setObjectName("cards_dashboard")
         self.loaded = False
         self._generation = 0
@@ -330,6 +334,12 @@ class CardsDashboardPage(QWidget, Themed):
         self.job_work_card = DashboardCard(tokens, "jobwork", JOB_WORK_TITLE, "external", "amber", JOB_WORK_CAPTION, ("warning", "Past 72 h"))
         self.cards = (self.nem_card, self.backorder_card, self.ready_card, self.aging_card, self.gr_card, self.dropship_card, self.returns_card,
                       self.rfq_card, self.job_work_card)
+        self.projects_card: DashboardCard | None = None          # not one of the nine lists: it has its own source and is in none of their totals
+        if self._projects is not None:
+            self.projects_card = DashboardCard(tokens, "projects", PROJECTS_TITLE, "project", "emerald", PROJECTS_CAPTION, ("info", "By stage"))
+            self.projects_card.clicked.connect(lambda _=False: self.projects_requested.emit())
+            self._projects.changed.connect(self._show_projects)
+            self._projects.failed.connect(lambda _why: self._show_projects(self._projects.overview))
         self.status = self._plain("", "cards_status", True)
         self.status.hide()
         self.kpis = KpiStrip(tokens, {card.key: card.title_label.text() for card in self.cards})
@@ -399,7 +409,7 @@ class CardsDashboardPage(QWidget, Themed):
         if columns == self._columns:
             return
         self._columns = columns
-        for i, card in enumerate(self.cards):
+        for i, card in enumerate((*self.cards, *([self.projects_card] if self.projects_card is not None else []))):
             self.grid.addWidget(card, i // columns, i % columns)
         for c in range(COLUMNS_FROM[0][1]):
             self.grid.setColumnStretch(c, 1 if c < columns else 0)
@@ -614,6 +624,20 @@ class CardsDashboardPage(QWidget, Themed):
         partial = ((card is self.returns_card and data.problem is not None) or (card is self.rfq_card and not data.synced)
                    or (card is self.job_work_card and data.figures.problem is not None))         # a bare number in the sidebar would look final
         self.count_changed.emit(card.key, None if partial else card.count)
+
+    def _show_projects(self, data) -> None:              # ProjectOverview, or None when it could not be read
+        card = self.projects_card
+        if data is None:
+            card.set_count(None, "Could not be read. The dashboard tries again by itself.")
+        elif not data.projects:
+            card.set_never_read(data.status.note or PROJECTS_CAPTION)
+        else:
+            oldest = f" · longest {data.oldest_seconds // 86_400:,} d" if data.oldest_seconds is not None else ""
+            undated = f"{data.undated:,} without a date" if data.undated else PROJECTS_CAPTION
+            card.set_count(data.pending, f"{plural(data.projects, 'project', 'projects')}{oldest}\n{undated}")
+            card.unit_label.setText("task" if data.pending == 1 else "tasks")
+            card.setAccessibleDescription(f"{data.pending} pending tasks")
+            card.fit_figures()
 
     def _count_dropship(self, data) -> None:
         card = self.dropship_card

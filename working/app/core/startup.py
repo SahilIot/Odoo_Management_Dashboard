@@ -10,6 +10,7 @@ from app.config import BIND_HOST
 from app.core.settings import DashboardSettings
 
 OURS, OTHER = "ours", "other"
+OPTIONAL_TABLES = frozenset({"task_stage_tracking"})      # migration 0009: without it only Project Stage Aging is missing
 
 # one backend only
 def who_answers(port: int, timeout: float = 2.0) -> str | None:
@@ -64,7 +65,7 @@ def database_problem(settings: DashboardSettings, engine_factory: Callable | Non
                 "user, the database name and the password in ~/.pgpass right?")
     finally:
         engine.dispose()
-    missing = sorted(set(Base.metadata.tables) - present)
+    missing = sorted(set(Base.metadata.tables) - present - OPTIONAL_TABLES)
     return f"The database is not up to date: {len(missing)} table(s) are missing ({', '.join(missing[:3])}). Run the database migrations first." if missing else None
 
 # the end

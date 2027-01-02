@@ -8,6 +8,8 @@ from desktop.api.client import ApiClient
 from desktop.api.models import CurrentUser
 from desktop.ui.dashboard_cards import CardsDashboardPage
 from desktop.ui.pages import DashboardPage
+from desktop.ui.project_feed import ProjectFeed
+from desktop.ui.projects_page import ProjectsPage
 from desktop.ui.responsive import (WINDOW_DEFAULT_HEIGHT, WINDOW_DEFAULT_WIDTH, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH,
                                    rail_for_window_width)
 from desktop.ui.shell import HeaderBar, NavPanel, Sidebar
@@ -39,6 +41,10 @@ class MainWindow(QMainWindow):
         self.identity = self.header.identity
         self.logout_button = self.header.logout_button
         self._add_sync(tokens)
+        self.project_feed: ProjectFeed | None = None
+        if navigation.sees_projects(user):
+            self.project_feed = ProjectFeed(api, runner, self)
+            self.project_feed.session_expired.connect(self.session_expired.emit)
 
         self.sections = navigation.sections_for(user)
         self.operations = navigation.operations_for(user)
@@ -92,6 +98,14 @@ class MainWindow(QMainWindow):
         self.sidebar.setCurrentRow(0)
         if self.sync_monitor is not None:
             self.sync_monitor.start()
+        if self.project_feed is not None:
+            self.project_feed.start()
+            if not navigation.sees_cards(user):                  # for the Project department this is the page with its data
+                self.sidebar.setCurrentRow(self._projects_row)
+
+    @property
+    def _projects_row(self) -> int:
+        return next((i for i, s in enumerate(self.sections) if s.kind == navigation.KIND_PROJECTS), -1)
 
     # the shared Odoo sync: only for users who see its data
     def _add_sync(self, tokens) -> None:
@@ -169,8 +183,16 @@ class MainWindow(QMainWindow):
 
     # pages 
     def _build_page(self, section: navigation.Section) -> QWidget:
+        if section.kind == navigation.KIND_PROJECTS:
+            page = ProjectsPage(self.theme.tokens, self._api, self._runner, self.project_feed)
+            page.session_expired.connect(self.session_expired.emit)
+            if self.sync_monitor is not None:                    # the Project department only reads; it never asks for a sync
+                page.sync_requested.connect(self._ask_for_sync)
+                page.sync_requested.connect(self.project_feed.ask_soon)
+            return page
         if navigation.sees_cards(self.user):
-            page = CardsDashboardPage(self.theme.tokens, self._api, self._runner, username=self.user.username)
+            page = CardsDashboardPage(self.theme.tokens, self._api, self._runner, username=self.user.username, projects=self.project_feed)
+            page.projects_requested.connect(lambda: self.sidebar.setCurrentRow(self._projects_row))
             page.view_changed.connect(self._on_view_changed)
             page.count_changed.connect(self._on_count_changed)
             page.session_expired.connect(self.session_expired.emit)
@@ -190,18 +212,30 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentIndex(row)
             self.header.set_title(self.sections[row].title)
             page = self.pages[row]
+            if isinstance(page, ProjectsPage) and self.operations_nav is not None:      # no operation is open any more
+                self.operations_nav.blockSignals(True)
+                self.operations_nav.clearSelection()
+                self.operations_nav.setCurrentRow(-1)
+                self.operations_nav.blockSignals(False)
+            elif isinstance(page, CardsDashboardPage) and page.current_view != "home":      # back from the projects, with an operation still open behind them
+                page.show_home()
             if hasattr(page, "ensure_loaded"):
                 page.ensure_loaded()
 
     # the four operations 
     def _go_home(self, row: int) -> None:
         page = self.pages[row] if 0 <= row < len(self.pages) else None
+        if page is not None and self.stack.currentIndex() != row:      # its row was still the current one while an operation was open
+            self._show_page(row)
         if isinstance(page, CardsDashboardPage) and page.current_view != "home":
             page.show_home()
+        elif isinstance(page, ProjectsPage):
+            page.show_list()
 
     def _open_operation(self, row: int) -> None:
         if 0 <= row < len(self.operations) and isinstance(self.pages[0], CardsDashboardPage) \
-                and self.pages[0].current_view != self.operations[row].key:
+                and (self.pages[0].current_view != self.operations[row].key or self.stack.currentIndex() != 0):
+            self.stack.setCurrentIndex(0)                        # it may be opened from the projects
             self.pages[0].open_detail(self.operations[row].key)
 
     def _on_view_changed(self, key: str) -> None:
@@ -230,6 +264,8 @@ class MainWindow(QMainWindow):
     def invalidate_pages(self) -> None:
         if self.sync_monitor is not None:
             self.sync_monitor.stop()
+        if self.project_feed is not None:
+            self.project_feed.stop()
         for page in self.pages:
             if hasattr(page, "invalidate"):
                 page.invalidate()

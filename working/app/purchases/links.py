@@ -25,6 +25,10 @@ def build_receipt_url(base: str | None, record_id: object) -> str | None:
     return _record_url(base, RECEIPT_MODEL, record_id)
 
 ALERT_MODEL = "quality.alert"
+TASK_MODEL = "project.task"
+
+def build_task_url(base: str | None, record_id: object) -> str | None:
+    return _record_url(base, TASK_MODEL, record_id)
 
 def build_alert_url(base: str | None, record_id: object) -> str | None:
     return _record_url(base, ALERT_MODEL, record_id)

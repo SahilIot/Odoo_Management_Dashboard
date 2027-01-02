@@ -381,12 +381,18 @@ class SyncService:
                     alert_tracking.observe(s, self._clock(), run_id=seen_by)
                     if mode == MODE_FULL:
                         alert_coverage.record(s, run_id)
+                more = self._observe(s, run_id, model, status)
+                if more:
+                    run.reconcile_report = {**(run.reconcile_report or {}), **more}
                 s.flush()
                 self._finish_in(s, run_id, model, status, counts, covers_model=label is None if covers_model is None else covers_model)
                 s.commit()
             except Exception:
                 s.rollback()
                 raise
+
+    def _observe(self, s: Session, run_id: int, model: str, status: str) -> dict:      # for syncs that build on this one: part of the last transaction of a run
+        return {}
 
     def _fail(self, run_id, model, mode, counts, code, message, t0=None, error_type=None) -> SyncResult:
         try:

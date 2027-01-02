@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from typing import Any, Protocol
 
-from app.sync.approved_fields import (BACKFILL_CHECK_FIELDS, BACKFILL_FILTERS, BACKFILL_RECORDS, CLOSED_STATES, FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, JOB_WORK_CODE, JOB_WORK_FILTERS, JOB_WORK_RECORDS, JSON_FIELDS, NEI_JOB_WORK_FILTERS, NEI_JOB_WORK_RECORDS, SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS,
+from app.sync.approved_fields import (BACKFILL_CHECK_FIELDS, BACKFILL_FILTERS, BACKFILL_RECORDS, CLOSED_STATES, FORBIDDEN_FIELD_TYPES, FORBIDDEN_RELATIONS, JOB_WORK_CODE, JOB_WORK_FILTERS, JOB_WORK_RECORDS, JSON_FIELDS, NAME_CONTEXT, NEI_JOB_WORK_FILTERS, NEI_JOB_WORK_RECORDS, PENDING_TASK_STATES, PENDING_TASKS, TASK, SYNC_DOMAIN_FILTERS as RECEIPT_DOMAIN_FILTERS,
                                       SYNC_APPROVED_FIELDS as APPROVED_FIELDS, SYNC_ID_AND_NAME_ONLY as ID_AND_NAME_ONLY,
                                       RECONCILE_MODELS, START_FILTERS, SYNC_MODELS as ALLOWED_MODELS, TECHNICAL_FIELDS, restrict_json_value, restrict_relation_value)
 from app.sync.approved_fields import FIELD_NAME_LENGTH_LIMITS, MAX_DISPLAY_NAME_LENGTH
@@ -18,7 +18,7 @@ FIELD_ATTRIBUTES = ["string", "type", "relation", "store"]
 # order too: Odoo stores write_date with microseconds but returns whole seconds, so a write_date cursor could repeat a page for ever.
 ORDER_FULL = "id asc"
 ALLOWED_ORDERS: frozenset[str] = frozenset({ORDER_FULL})
-RECHECK_MODELS: frozenset[str] = frozenset({"stock.picking"})      # the only model whose known records may be re-read by id
+RECHECK_MODELS: frozenset[str] = frozenset({"stock.picking", TASK})      # the only models whose known records may be re-read by id
 SCALAR_FIELD_TYPES: frozenset[str] = frozenset({
     "char", "text", "integer", "float", "monetary", "boolean", "date", "datetime", "selection",
 })
@@ -74,6 +74,8 @@ class OdooReadOnlyProvider:
             raise ProviderError("model_not_allowed", SAFE_ERROR_MESSAGES["model_not_allowed"])
         if not isinstance(method, str) or method not in READ_METHODS:
             raise ProviderError("method_not_allowed", SAFE_ERROR_MESSAGES["method_not_allowed"])
+        if method == "search_read" and model in NAME_CONTEXT:
+            kwargs = {**kwargs, "context": dict(NAME_CONTEXT[model])}
         validate_request(model, method, args, kwargs)  # nothing malformed ever reaches the transport
         try:
             return self._transport.call(model, method, args, kwargs)
@@ -189,6 +191,19 @@ class OdooReadOnlyProvider:
             raise ProviderError("bad_response", "A record outside the requested part was returned.")
         return Page(records=[restrict_relations(model, r) for r in rows[:limit]], has_more=len(rows) > limit)
 
+    def fetch_pending_tasks(self, model: str, fields: tuple[str, ...], *, after_id: int, limit: int) -> Page:
+        # One page of the project tasks that are neither Done nor Canceled.
+        if model != TASK or not _plain_int(after_id, 0) or not _plain_int(limit, 1) or limit > MAX_PAGE_SIZE:
+            raise _bad_request()
+        enforce_approved_list(model, fields)
+        rows = self._call(model, "search_read", [[*(list(c) for c in PENDING_TASKS), ["id", ">", after_id]]],
+                          {"fields": list(dict.fromkeys([*fields, "id"])), "limit": limit + 1, "order": ORDER_FULL})
+        if not isinstance(rows, list) or any(not isinstance(r, dict) or not _plain_int(r.get("id"), after_id + 1) for r in rows):
+            raise ProviderError("bad_response", "Unexpected record response.")
+        if any(r.get("state") not in PENDING_TASK_STATES or not r.get("project_id") for r in rows):
+            raise ProviderError("bad_response", "A record outside the requested part was returned.")
+        return Page(records=[restrict_relations(model, r) for r in rows[:limit]], has_more=len(rows) > limit)
+
 def _name_of(value: Any) -> str | None:
     try:
         pair = restrict_relation_value(value)
@@ -246,15 +261,15 @@ def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
         if args != [] or set(kwargs) != {"attributes"} or kwargs["attributes"] != FIELD_ATTRIBUTES:
             raise _bad_request()
         return
-    # search_read: one domain argument and exactly fields / limit / order.
-    if len(args) != 1 or set(kwargs) != {"fields", "limit", "order"}:
+    # search_read: one domain argument and exactly fields / limit / order, and for the projects their one fixed language.
+    if len(args) != 1 or set(kwargs) != {"fields", "limit", "order", *(["context"] if model in NAME_CONTEXT else [])} or kwargs.get("context") != NAME_CONTEXT.get(model):
         raise _bad_request()
     if is_lookup_request(model, args[0], kwargs):
         return
     fields, limit, order = kwargs["fields"], kwargs["limit"], kwargs["order"]
     if not isinstance(fields, list) or not fields or len(set(fields)) != len(fields):
         raise _bad_request()
-    domain, parts = args[0], [own for own in (BACKFILL_FILTERS.get(model), JOB_WORK_FILTERS.get(model), NEI_JOB_WORK_FILTERS.get(model), START_FILTERS.get(model)) if own is not None]
+    domain, parts = args[0], [own for own in (BACKFILL_FILTERS.get(model), JOB_WORK_FILTERS.get(model), NEI_JOB_WORK_FILTERS.get(model), START_FILTERS.get(model), PENDING_TASKS if model == TASK else None) if own is not None]
     small = isinstance(domain, list) and any(domain[:-1] == own for own in parts)      # one operation type, or the part a model starts with, after an id
     checks = BACKFILL_CHECK_FIELDS.get(model, {}) if small else {}
     if not all(name in fields for name in checks):
@@ -273,6 +288,8 @@ def validate_request(model: str, method: str, args: Any, kwargs: Any) -> None:
     if not isinstance(domain, list) or domain[:len(fixed)] != fixed:               # the model's fixed filter must lead, exactly
         raise _bad_request()
     if not _valid_domain(domain[len(fixed):], model):
+        raise _bad_request()
+    if model == TASK and [c[:2] for c in domain[len(fixed):]] in ([], [["id", ">"]]):      # the pending tasks, known ones or changes; never all of them
         raise _bad_request()
 
 def _valid_domain(domain: Any, model: str) -> bool:
@@ -316,6 +333,9 @@ def restrict_relations(model: str, row: dict) -> dict:
             try:
                 out[field] = restrict_json_value(out[field])
             except ValueError:
+                if model == TASK:                      # one unusable timer must not stop all the others: this task gets no date from it
+                    out[field] = None
+                    continue
                 raise ProviderError("bad_response", f"Unexpected value in field '{field}' of a {model} record: {_shape(out[field])}.") from None
     if not policy:
         return out
@@ -326,7 +346,16 @@ def restrict_relations(model: str, row: dict) -> dict:
             except ValueError:
                 raise ProviderError("bad_response", f"Unexpected relational value in field '{name}' of a {model} record: "
                                     f"{_shape(out[name])}.") from None
+    if model == TASK and "duration_tracking" in out:
+        out["duration_tracking"] = other_stages(out["duration_tracking"], out.get("stage_id"))
     return out
+
+def other_stages(seconds: dict | None, stage: list | None) -> dict | None:
+    # The time a task spent in every stage but its current one. The current one grows with every read and says nothing when a task came back to a stage,
+    # so it is never stored. Odoo always names the current stage: without it the value is not usable.
+    if not seconds or stage is None or str(stage[0]) not in seconds:
+        return None
+    return {k: v for k, v in seconds.items() if k != str(stage[0])}
 
 def validate_approved_fields(model: str, fields: tuple[str, ...], catalog: dict[str, FieldInfo]) -> None:
     for name in fields:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 import httpx
-from desktop.api import (aging_models, backorder_models, dropship_models, gr_models, incoming_models, job_work_models, material_return_models, models, nem_models, overview_models,
+from desktop.api import (aging_models, backorder_models, dropship_models, gr_models, incoming_models, job_work_models, material_return_models, models, nem_models, overview_models, project_models,
                          rfq_models, sync_models)
 from desktop.api.errors import (ConnectionFailed, LoginFailed, NotAuthenticated, PermissionDenied,
                                 RejectedRequest, ServiceUnavailable, SessionExpired, UnexpectedResponse)
@@ -151,6 +151,18 @@ class ApiClient:
     #  the dashboard overview: the eight lists together (read-only)
     def get_overview(self) -> overview_models.Overview:
         return overview_models.parse_overview(self._request("GET", "/purchases/overview"))
+
+    #  Project Stage Aging (read-only)
+    def get_project_status(self) -> project_models.ProjectStatus:
+        return project_models.parse_project_status(self._request("GET", "/projects/status"))
+
+    def get_project_overview(self) -> project_models.ProjectOverview:
+        return project_models.parse_project_overview(self._request("GET", "/projects/overview"))
+
+    def get_project_tasks(self, project_id: int) -> project_models.ProjectDetail:
+        if type(project_id) is not int or project_id < 1:
+            raise RejectedRequest()
+        return project_models.parse_project_detail(self._request("GET", f"/projects/{project_id}/tasks"))
 
     #  the lists (read-only)
     @staticmethod

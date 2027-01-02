@@ -12,14 +12,15 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 from xml.parsers.expat import ExpatError
 from app.config import TEST_ODOO_URL
-from app.sync.approved_fields import QUALITY_MODELS, RECEIPT_MODELS, START_FILTERS
+from app.sync.approved_fields import PROJECT_MODELS, QUALITY_MODELS, RECEIPT_MODELS, START_FILTERS, TASK
 from app.sync.autosync_settings import TEST_DATABASE
 from app.sync.odoo_provider import MAX_PAGE_SIZE, validate_request
 from app.sync.provider import ProviderError
 from app.sync.ready_history import HistoryMessage
+from app.sync.task_history import StageMessage
 from app.sync.rpc_transport import build_tls_context
 
-MODELS = frozenset((*RECEIPT_MODELS, *QUALITY_MODELS, *START_FILTERS))          # what the dashboard shows, and nothing else
+MODELS = frozenset((*RECEIPT_MODELS, *QUALITY_MODELS, *START_FILTERS, *PROJECT_MODELS))          # what the dashboard shows, and nothing else
 METHODS = frozenset({"fields_get", "search_read"})
 COMMON_PATH, OBJECT_PATH, JSONRPC_PATH = "/xmlrpc/2/common", "/xmlrpc/2/object", "/jsonrpc"
 MESSAGE_MODEL = "mail.message"
@@ -69,6 +70,20 @@ def extract_message(row: Any) -> HistoryMessage:
             return HistoryMessage(message_id, "", readable=False)
         changes.append((entry["id"], old, new))
     return HistoryMessage(message_id, date[:19], tuple(changes))
+
+def extract_stage_changes(row: Any) -> StageMessage:
+    # Only the numbers and the time of an entry are kept, never its text. The name of the new stage is only held for a moment, to compare it.
+    if not isinstance(row, dict) or not is_id(row.get("id")):
+        raise bad_reply()
+    message_id, date, entries = row["id"], row.get("date"), row.get("trackingValues")
+    if not isinstance(date, str) or not isinstance(entries, list) or any(not isinstance(e, dict) or not isinstance(e.get("fieldName"), str) for e in entries):
+        return StageMessage(message_id, "", readable=False)
+    changes = [e for e in entries if e["fieldName"] == "stage_id"]                 # the technical name of the field, in every language
+    if any(e.get("fieldType") != "many2one" or not is_id(e.get("id")) for e in changes):
+        return StageMessage(message_id, "", readable=False)
+    values = [e.get("newValue") for e in changes]
+    return StageMessage(message_id, date[:19], tuple(e["id"] for e in changes), to=tuple(v["value"] if isinstance(v, dict) and isinstance(v.get("value"), str) else None for v in values),
+                        other=any(e["fieldName"] in ("state", "project_id") for e in entries))
 
 class _Odoo:
     __slots__ = ("_host", "_db", "_uid", "_secret", "_timeout", "_max_bytes", "_context", "_factory")
@@ -181,8 +196,14 @@ class OdooHttpsHistoryReader(_Odoo):
         return list(values)
 
     def message_ids(self, picking_ids: list[int]) -> dict[int, int]:
-        wanted = self._ids(picking_ids)
-        rows = self._execute(MESSAGE_MODEL, "search_read", [[["model", "=", "stock.picking"], ["res_id", "in", wanted]]],
+        return self._message_ids("stock.picking", picking_ids)
+
+    def task_message_ids(self, task_ids: list[int]) -> dict[int, int]:
+        return self._message_ids(TASK, task_ids, [["message_type", "=", "notification"]])      # what Odoo itself noted; not what people wrote
+
+    def _message_ids(self, model: str, record_ids: list[int], more: list | None = None) -> dict[int, int]:
+        wanted = self._ids(record_ids)
+        rows = self._execute(MESSAGE_MODEL, "search_read", [[["model", "=", model], ["res_id", "in", wanted], *(more or [])]],
                              {"fields": ["res_id"], "order": "id asc"})
         if not isinstance(rows, list):
             raise bad_reply()
@@ -194,6 +215,12 @@ class OdooHttpsHistoryReader(_Odoo):
         return found
 
     def messages(self, message_ids: list[int]) -> list[HistoryMessage]:
+        return self._formatted(message_ids, extract_message)
+
+    def task_messages(self, message_ids: list[int]) -> list[StageMessage]:
+        return self._formatted(message_ids, extract_stage_changes)
+
+    def _formatted(self, message_ids: list[int], extract: Callable) -> list:
         wanted = self._ids(message_ids)
         args = [self._db, self._uid, self._secret, MESSAGE_MODEL, "message_format", [wanted], {"format_reply": False}]
         body = json.dumps({"jsonrpc": "2.0", "method": "call", "id": 1,
@@ -211,7 +238,7 @@ class OdooHttpsHistoryReader(_Odoo):
         result = reply.get("result")
         if not isinstance(result, list):
             raise bad_reply()
-        out = [extract_message(row) for row in result]
+        out = [extract(row) for row in result]
         if not {m.message_id for m in out} <= set(wanted):
             raise bad_reply()
         return out

@@ -14,6 +14,7 @@ if _ROOT not in sys.path:
 EXIT_OK, EXIT_CONFIG, EXIT_REFUSED, EXIT_DATABASE = 0, 2, 3, 4
 # children first: odoo_records points at sync_runs
 ODOO_TABLES = ("odoo_records", "picking_ready_tracking", "alert_stage_tracking", "sync_state", "sync_leases", "odoo_field_catalog", "sync_runs")
+OPTIONAL_TABLES = ("task_stage_tracking",)      # also holds data from Odoo; it exists once migration 0009 has run
 KEPT_TABLES = ("users", "departments", "audit_logs")
 BACKUP_FOLDER = ".backups"
 CLEAR_TIMEOUT_MS = 600_000
@@ -35,13 +36,15 @@ def save_backup(url: str, path: str, run: Callable = subprocess.run) -> str | No
         return "The program pg_dump was not found. It belongs to PostgreSQL (package postgresql-client)."
     finally:
         os.umask(old)
-    missing = [t for t in ODOO_TABLES + KEPT_TABLES if f"TABLE DATA public {t} " not in (listed.stdout or "")]
+    found = listed.stdout or ""
+    wanted = ODOO_TABLES + KEPT_TABLES + tuple(t for t in OPTIONAL_TABLES if f"TABLE public {t} " in found)
+    missing = [t for t in wanted if f"TABLE DATA public {t} " not in found]
     return "The backup is not complete." if listed.returncode != 0 or missing else None
 
 
 def clear(engine) -> tuple[dict[str, int], dict[str, int]]:
     # Everything or nothing: one transaction.
-    from sqlalchemy import func, select
+    from sqlalchemy import func, inspect, select
 
     from app.db.base import Base
 
@@ -51,8 +54,9 @@ def clear(engine) -> tuple[dict[str, int], dict[str, int]]:
         if engine.dialect.name == "postgresql":
             c.exec_driver_sql(f"SET LOCAL statement_timeout = {CLEAR_TIMEOUT_MS}")
         kept = {name: count(c, name) for name in KEPT_TABLES}
-        gone = {name: c.execute(tables[name].delete()).rowcount for name in ODOO_TABLES}
-        if {name: count(c, name) for name in KEPT_TABLES} != kept or any(count(c, name) for name in ODOO_TABLES):
+        emptied = ODOO_TABLES + tuple(t for t in OPTIONAL_TABLES if inspect(c).has_table(t))
+        gone = {name: c.execute(tables[name].delete()).rowcount for name in emptied}
+        if {name: count(c, name) for name in KEPT_TABLES} != kept or any(count(c, name) for name in emptied):
             raise RuntimeError("unexpected counts")
     return gone, kept
 

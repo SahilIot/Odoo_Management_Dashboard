@@ -6,14 +6,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
+from app.auth.roles import Role
 from app.core import log as safe_log
 from app.models.sync import SOURCE_TEST, STATUS_FAILED, STATUS_RUNNING, STATUS_SUCCESS, OdooRecord, SyncRun, SyncState
-from app.sync import activity, lease, status
-from app.sync.approved_fields import BACKFILL_FILTERS, CLOSED_STATES, JOB_WORK_FILTERS, NEI_JOB_WORK_FILTERS, OPEN_RECEIPT_TYPES, RECONCILE_MODELS, START_FILTERS, SYNC_APPROVED_FIELDS
+from app.sync import activity, lease, project_status, status
+from app.sync.approved_fields import BACKFILL_FILTERS, CLOSED_STATES, JOB_WORK_FILTERS, NEI_JOB_WORK_FILTERS, OPEN_RECEIPT_TYPES, PROJECT, PROJECT_MODELS, RECONCILE_MODELS, START_FILTERS, SYNC_APPROVED_FIELDS, TASK, TASK_STAGE
 from app.sync.autosync_settings import AutoSyncSettings
 from app.sync.lease import LeaseLost
 from app.sync.odoo_https import OdooHttpsHistoryReader, OdooHttpsReader, tls_context
 from app.sync.odoo_provider import OdooReadOnlyProvider, valid_odoo_datetime
+from app.sync.project_sync import ProjectSync
 from app.sync.provider import ProviderError
 from app.sync.service import AUTOMATIC, KIND_BACKFILL, KIND_JOB_WORK, KIND_NEI_JOB_WORK, ORIGIN, SyncRefused, SyncResult, SyncService, scope_of
 
@@ -27,6 +29,8 @@ MAX_PAGES, MAX_RECORDS = 6000, 300_000
 PICKING = "stock.picking"
 QUICK, RECHECK, FULL, BACKFILL, START = "changes", "open_receipts", "full", "backfill", "start"
 JOB_WORK, NEI_JOB_WORK = "job_work", "job_work_nei"
+PROJECT_ROLES = (Role.ADMINISTRATOR.value, Role.MANAGEMENT.value)      # only while one of them is here, and only on their Refresh, are projects read
+PROJECT_KINDS = (project_status.LIST, project_status.TASK_START, project_status.TASK_CHANGES, project_status.TASK_CHECK)
 
 @dataclass(frozen=True)
 class Job:
@@ -85,10 +89,42 @@ def _backfill_job(session: Session, now: datetime) -> Job | None:
                 return job
     return None
 
+def _project_job(session: Session, settings: AutoSyncSettings, now: datetime, active: activity.Activity) -> Job | None:
+    # Project Stage Aging: its own small reads. After a failure only that kind of read waits. Without migration 0009 there is nothing to do.
+    if not project_status.table_ready(session):
+        return None
+    def due(kind: str, model: str, every: timedelta, *also: str) -> bool:
+        done, wait = project_status.last_success(session, model, kind, *also), status.retry_long_job_at(session, model, full=False, kind=kind)
+        asked = kind == project_status.TASK_CHANGES and active.refresh_requested_at is not None and (done is None or done < active.refresh_requested_at)
+        return (done is None or asked or now - done >= every) and (wait is None or now >= wait)
+    lists, hourly = (PROJECT, TASK_STAGE), settings.open_receipts_interval
+    for model in lists:
+        if project_status.last_success(session, model, project_status.LIST) is None and due(project_status.LIST, model, hourly):
+            return Job(project_status.LIST, model)
+    if not project_status.started(session):
+        return Job(project_status.TASK_START, TASK) if due(project_status.TASK_START, TASK, timedelta(0)) else None
+    for model in lists:                                                    # the rare ones first: with a slow Odoo the frequent one would never leave them a turn
+        if due(project_status.LIST, model, hourly):
+            return Job(project_status.LIST, model)
+    if due(project_status.TASK_CHECK, TASK, hourly, project_status.TASK_START):
+        return Job(project_status.TASK_CHECK, TASK)
+    return Job(project_status.TASK_CHANGES, TASK) if due(project_status.TASK_CHANGES, TASK, settings.interval, project_status.TASK_START) else None
+
 def _last_long_start(session: Session) -> datetime | None:
     return max(filter(None, (status.last_recheck(session, PICKING), *(status.last_full(session, m)[0] for m in status.FULL_MODELS))), default=None)
 
 def next_job(session: Session, settings: AutoSyncSettings, now: datetime, active: activity.Activity) -> Job | None:
+    # The other syncs go first. Only when they have left no gap for three intervals do the projects get one turn.
+    usual = _usual_job(session, settings, now, active)
+    leaders = activity.current_of(session, settings.idle_timeout, PROJECT_ROLES)
+    if leaders.count == 0:
+        return usual
+    since = max(filter(None, (leaders.oldest_started_at, project_status.last_start(session))), default=now)
+    if usual is not None and now - since < 3 * settings.interval:
+        return usual
+    return _project_job(session, settings, now, leaders) or usual
+
+def _usual_job(session: Session, settings: AutoSyncSettings, now: datetime, active: activity.Activity) -> Job | None:
     def waiting(model: str) -> bool:
         wait = status.retry_at(session, model)
         return wait is not None and now < wait
@@ -224,9 +260,10 @@ class AutoSync:
             return None
         reader, history = self._connection
         check = lambda: self._still_wanted(sessions, job)
-        service = SyncService(sessions, _Watched(OdooReadOnlyProvider(reader), check), clock=self._clock, page_size=self.settings.batch_size,
-                              max_pages=MAX_PAGES, max_records=MAX_RECORDS, history_provider=_Watched(history, check), origin=AUTOMATIC,
-                              full_reads=self.settings.daily_check)
+        provider = _Watched(OdooReadOnlyProvider(reader), check)
+        options = dict(clock=self._clock, page_size=self.settings.batch_size, max_pages=MAX_PAGES, max_records=MAX_RECORDS, history_provider=_Watched(history, check),
+                       origin=AUTOMATIC, full_reads=self.settings.daily_check)
+        service = ProjectSync(sessions, provider, **options) if job.kind in PROJECT_KINDS else SyncService(sessions, provider, **options)
 
         def due(s: Session) -> bool:                                       # asked again while the lease row is locked
             again = next_job(s, self.settings, self._clock(), activity.current(s, self.settings.idle_timeout))
@@ -241,6 +278,14 @@ class AutoSync:
                 return service.read_job_work(job.model, due=due)
             if job.kind == NEI_JOB_WORK:
                 return service.read_nei_job_work(job.model, due=due)
+            if job.kind == project_status.LIST:
+                return service.read_list(job.model, due=due)
+            if job.kind == project_status.TASK_START:
+                return service.read_start(due=due)
+            if job.kind == project_status.TASK_CHANGES:
+                return service.read_changes(due=due)
+            if job.kind == project_status.TASK_CHECK:
+                return service.check_tasks(due=due)
             if job.kind == START:
                 return service.read_start(job.model, due=due)
             return service.sync_model(job.model, force_full=job.kind == FULL, reconcile=job.kind == FULL, due=due)
@@ -279,7 +324,7 @@ class AutoSync:
     def _take_over(self, s: Session) -> None:
         # Only the leader starts automatic syncs. One that is still marked as running when the lead changes was left by a backend that was
         # killed, so it is ended here instead of blocking everybody until its lease runs out. Manual syncs are never touched.
-        for model in status.MODELS:
+        for model in (*status.MODELS, *PROJECT_MODELS):
             held = lease.locked_lease(s, model)
             run = s.get(SyncRun, held.run_id) if held.run_id is not None else None
             if run is None or run.status != STATUS_RUNNING or (run.reconcile_report or {}).get(ORIGIN) != AUTOMATIC:

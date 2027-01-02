@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from app.config import assert_loopback
 from app.api import admin as admin_routes
 from app.api import auth as auth_routes
+from app.api import projects as project_routes
 from app.api import purchases as purchase_routes
 from app.api import sync as sync_routes
 from app.auth import passwords
@@ -62,7 +63,7 @@ def _safe_error(error: dict) -> dict:
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
-_QUIET_ROUTES = frozenset({"/health", "/health/ready", "/sync/heartbeat"})
+_QUIET_ROUTES = frozenset({"/health", "/health/ready", "/sync/heartbeat", "/projects/status"})
 _GENERIC_500 = b'{"detail":"Internal server error"}'
 
 class RequestLogMiddleware:
@@ -177,6 +178,7 @@ def create_app(settings: DashboardSettings, *, engine_factory: EngineFactory = m
     app.include_router(admin_routes.router)
     app.include_router(purchase_routes.router)
     app.include_router(sync_routes.router)
+    app.include_router(project_routes.router)
 
     @app.get("/health")
     def health() -> dict[str, str]:

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from sqlalchemy import Select, false, select
 from app.auth.roles import Department, Role, readable_departments
 from app.models.sync import SOURCE_TEST, OdooRecord
-from app.sync.approved_fields import QUALITY_MODELS, RECEIPT_MODELS
+from app.sync.approved_fields import PROJECT_MODELS, QUALITY_MODELS, RECEIPT_MODELS
 
 # One Odoo model belongs to exactly one department.
 MODEL_DEPARTMENT: dict[str, Department] = {
@@ -66,3 +66,9 @@ def scoped_incoming_alert_records(scope: DepartmentScope) -> Select:
     if not scope.allows(Department.PURCHASE):
         return stmt.where(false())
     return stmt.where(OdooRecord.model.in_(list(QUALITY_MODELS)))
+
+def scoped_project_records(scope: DepartmentScope) -> Select:
+    stmt = select(OdooRecord).where(OdooRecord.source_environment == SOURCE_TEST, OdooRecord.removed_at.is_(None))
+    if not scope.allows(Department.PROJECT):
+        return stmt.where(false())
+    return stmt.where(OdooRecord.model.in_(list(PROJECT_MODELS)))
